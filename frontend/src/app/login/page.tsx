@@ -13,6 +13,29 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const devLogin = process.env.NEXT_PUBLIC_DEV_LOGIN === "true";
+  // Despierta el servidor apenas se abre la página (en planes gratis puede estar dormido).
+  const [server, setServer] = useState<"checking" | "ready" | "down">("checking");
+
+  useEffect(() => {
+    let cancelled = false;
+    const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+    const started = Date.now();
+    const ping = async () => {
+      try {
+        const res = await fetch(`${base}/actuator/health`, { cache: "no-store" });
+        if (!cancelled && res.ok) return setServer("ready");
+      } catch {
+        /* aún despertando */
+      }
+      if (cancelled) return;
+      if (Date.now() - started > 120000) return setServer("down");
+      setTimeout(ping, 3000);
+    };
+    ping();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (user) router.replace("/rooms");
@@ -35,6 +58,13 @@ export default function LoginPage() {
             onError={() => setError("No se pudo iniciar sesión con Google")}
           />
           <ErrorBox message={error} />
+
+          {server !== "ready" && (
+            <p className={`flex items-center gap-2 text-xs ${server === "down" ? "text-red-600" : "text-slate-500"}`}>
+              {server === "checking" && <span className="h-3 w-3 animate-spin rounded-full border-2 border-blue-300 border-t-blue-700" aria-hidden />}
+              {server === "checking" ? "Conectando con el servidor…" : "No se pudo conectar con el servidor. Revisa tu internet e intenta de nuevo."}
+            </p>
+          )}
 
           {devLogin && (
             <form

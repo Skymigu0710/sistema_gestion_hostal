@@ -7,6 +7,8 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     plan: free
+    # Misma región que la base de datos (Neon AWS US East 1, N. Virginia): cada consulta no cruza el continente.
+    region: virginia
     healthCheckPath: /actuator/health
     envVars:
       - key: DATABASE_URL          # jdbc:postgresql://<host-de-neon>/<base>?sslmode=require
