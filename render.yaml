@@ -6,7 +6,7 @@ services:
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile
-    plan: free
+    plan: starter
     # Misma región que la base de datos (Neon AWS US East 1, N. Virginia): cada consulta no cruza el continente.
     region: virginia
     healthCheckPath: /actuator/health
