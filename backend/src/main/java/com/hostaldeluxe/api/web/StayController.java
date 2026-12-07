@@ -1,0 +1,85 @@
+package com.hostaldeluxe.api.web;
+
+import com.hostaldeluxe.api.domain.AppUser;
+import com.hostaldeluxe.api.domain.Stay;
+import com.hostaldeluxe.api.service.StayService;
+import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/stays")
+public class StayController {
+
+    private final StayService service;
+
+    public StayController(StayService service) {
+        this.service = service;
+    }
+
+    @GetMapping
+    public List<Stay> list(@AuthenticationPrincipal AppUser user,
+                           @RequestParam(required = false) Boolean active,
+                           @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                           @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return service.list(user, active, from, to);
+    }
+
+    @GetMapping("/{id}")
+    public StayService.StayView get(@PathVariable Long id, @AuthenticationPrincipal AppUser user) {
+        return service.view(id, user);
+    }
+
+    @GetMapping("/{id}/quote")
+    public StayService.Quote quote(@PathVariable Long id,
+                                   @RequestParam(required = false) Instant at,
+                                   @AuthenticationPrincipal AppUser user) {
+        return service.quote(id, at, user);
+    }
+
+    @PostMapping
+    public Stay create(@Valid @RequestBody StayService.CreateStay req, @AuthenticationPrincipal AppUser user) {
+        return service.create(req, user);
+    }
+
+    /** Guarda productos y/o tiempo extra pagados en el momento. */
+    @PostMapping("/{id}/charges")
+    public Stay charges(@PathVariable Long id, @Valid @RequestBody StayService.Charges req,
+                        @AuthenticationPrincipal AppUser user) {
+        return service.addCharges(id, req, user);
+    }
+    @DeleteMapping("/{id}/extra-time/{extraId}")
+    public Stay removeExtraTime(@PathVariable Long id, @PathVariable Long extraId,
+                                @AuthenticationPrincipal AppUser user) {
+        return service.removeExtraTime(id, extraId, user);
+    }
+
+    @DeleteMapping("/{id}/items/{itemId}")
+    public Stay removeItem(@PathVariable Long id, @PathVariable Long itemId,
+                           @AuthenticationPrincipal AppUser user) {
+        return service.removeItem(id, itemId, user);
+    }
+
+    @PostMapping("/{id}/cancel")
+    public Stay cancel(@PathVariable Long id, @Valid @RequestBody StayService.Cancel req,
+                       @AuthenticationPrincipal AppUser user) {
+        return service.cancel(id, req, user);
+    }
+
+    @PostMapping("/{id}/change-room")
+    public Stay changeRoom(@PathVariable Long id, @Valid @RequestBody StayService.ChangeRoom req,
+                           @AuthenticationPrincipal AppUser user) {
+        return service.changeRoom(id, req, user);
+    }
+
+    @PostMapping("/{id}/checkout")
+    public Stay checkout(@PathVariable Long id, @Valid @RequestBody StayService.Checkout req,
+                         @AuthenticationPrincipal AppUser user) {
+        return service.checkout(id, req, user);
+    }
+}

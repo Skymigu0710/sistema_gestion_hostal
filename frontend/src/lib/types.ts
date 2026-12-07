@@ -1,0 +1,210 @@
+export type Role = "ADMIN" | "WORKER";
+export type PaymentMethod = "CASH" | "YAPE" | "CARD";
+export type RoomStatus = "AVAILABLE" | "OCCUPIED" | "CLEANING" | "MAINTENANCE";
+
+export interface Shift {
+  id: number;
+  name: string;
+  startTime: string;
+  endTime: string;
+  active: boolean;
+}
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: Role;
+  shift: Shift | null;
+  active: boolean;
+}
+
+export interface RoomType {
+  id: number;
+  name: string;
+  active: boolean;
+  rates: RoomRate[];
+}
+
+export type BillingMode = "HOURLY" | "NIGHT";
+
+export interface RoomRate {
+  id: number;
+  mode: BillingMode;
+  price: number;
+  hours: number | null;
+  checkoutTime: string | null;
+  active: boolean;
+}
+
+/** Nombre corto de una tarifa: "2 horas", "1 hora", "Noche". */
+export const rateLabel = (r: Pick<RoomRate, "mode" | "hours">) =>
+  r.mode === "NIGHT" ? "Noche" : `${r.hours} ${r.hours === 1 ? "hora" : "horas"}`;
+
+export interface Room {
+  id: number;
+  number: string;
+  roomType: RoomType;
+  status: RoomStatus;
+  active: boolean;
+}
+
+export interface Stay {
+  id: number;
+  room: Room;
+  billingMode: BillingMode;
+  rateName: string | null;
+  special: boolean;
+  dni: string;
+  customerName: string;
+  checkIn: string;
+  expectedCheckOut: string;
+  checkOut: string | null;
+  baseAmount: number;
+  discountAmount: number;
+  promotionName: string | null;
+  promotionId: number | null;
+  extraAmount: number;
+  productsAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  entryPaymentMethod: PaymentMethod | null;
+  paymentMethod: PaymentMethod | null;
+  status: "ACTIVE" | "CLOSED" | "CANCELLED";
+  cancelReason: string | null;
+  createdByName?: string | null;
+  closedByName?: string | null;
+  cancelledByName?: string | null;
+  cancelledAt: string | null;
+  previousRoom: string | null;
+  shift: Shift | null;
+  notes: string | null;
+}
+
+export interface RoomView {
+  room: Room;
+  activeStay: Stay | null;
+}
+
+export interface SaleItem {
+  id: number;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface Sale {
+  id: number;
+  stayId: number | null;
+  createdBy?: number | null;
+  total: number;
+  paymentMethod: PaymentMethod | null;
+  createdAt: string;
+  items: SaleItem[];
+}
+
+export interface StayExtra {
+  id: number;
+  kind: "MANUAL" | "OVERTIME";
+  minutes: number;
+  amount: number;
+  paymentMethod: PaymentMethod | null;
+  createdAt: string;
+  createdBy?: number | null;
+}
+
+export interface StayPayment {
+  id: number;
+  concept: "ROOM_CHANGE" | "CHECKOUT" | "REFUND";
+  paymentMethod: PaymentMethod;
+  /** Negativo = devolución al cliente. */
+  amount: number;
+  createdAt: string;
+  createdBy?: number | null;
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  price: number;
+  active: boolean;
+}
+
+export interface Promotion {
+  id: number;
+  name: string;
+  description: string | null;
+  discountType: "PERCENT" | "AMOUNT";
+  discountValue: number;
+  roomTypeId: number | null;
+  validFrom: string | null;
+  validTo: string | null;
+  active: boolean;
+}
+
+export interface BlacklistEntry {
+  id: number;
+  dni: string;
+  fullName: string | null;
+  reason: string;
+  createdAt: string;
+}
+
+export interface DniLookup {
+  dni: string;
+  fullName: string | null;
+  found: boolean;
+  source: string;
+  blacklisted: boolean;
+  blacklistReason: string | null;
+  lookupConfigured: boolean;
+}
+
+export interface Quote {
+  expectedCheckOut: string;
+  at: string;
+  overMinutes: number;
+  suggestedExtra: number;
+  currentTotal: number;
+  totalIfCheckout: number;
+}
+
+export interface Point {
+  label: string;
+  amount: number;
+}
+
+export interface Dashboard {
+  from: string;
+  to: string;
+  totalRevenue: number;
+  roomRevenue: number;
+  extraRevenue: number;
+  productRevenue: number;
+  staysCount: number;
+  dayStart: string;
+  hoursSold: number;
+  totalRooms: number;
+  occupiedRooms: number;
+  byPayment: Point[];
+  byShift: Point[];
+  /** Ingresos por período: 2025-03-07 (día), 2025-03 (mes) o 2025 (año). */
+  series: Point[];
+  topProducts: { name: string; quantity: number; amount: number }[];
+  topRooms: { number: string; type: string; uses: number; hours: number; revenue: number }[];
+}
+
+export type Granularity = "DAY" | "MONTH" | "YEAR";
+
+export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
+  CASH: "Efectivo",
+  YAPE: "Yape",
+  CARD: "Tarjeta",
+};
+
+export const STATUS_LABEL: Record<RoomStatus, string> = {
+  AVAILABLE: "Disponible",
+  OCCUPIED: "Ocupada",
+  CLEANING: "Limpieza",
+  MAINTENANCE: "Mantenimiento",
+};

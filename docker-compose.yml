@@ -1,0 +1,15 @@
+# Base de datos local para desarrollo: docker compose up -d
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: hostal
+      POSTGRES_USER: hostal
+      POSTGRES_PASSWORD: hostal
+    ports:
+      - "5432:5432"
+    volumes:
+      - hostal-data:/var/lib/postgresql/data
+
+volumes:
+  hostal-data:

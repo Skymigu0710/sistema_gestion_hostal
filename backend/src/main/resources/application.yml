@@ -1,0 +1,38 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: hostal-deluxe-api
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/hostal}
+    username: ${DATABASE_USER:hostal}
+    password: ${DATABASE_PASSWORD:hostal}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  jackson:
+    default-property-inclusion: non_null
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+app:
+  timezone: America/Lima
+  cors-origins: ${CORS_ORIGINS:http://localhost:3000}
+  admin-email: ${ADMIN_EMAIL:}
+  dev-login: ${DEV_LOGIN:false}
+  jwt:
+    secret: ${JWT_SECRET:}
+    expiration-hours: 12
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+  dni:
+    url: ${DNI_API_URL:https://api.apiperu.dev/dni}
+    token: ${DNI_API_TOKEN:}

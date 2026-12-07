@@ -1,0 +1,29 @@
+# Render Blueprint: crea el servidor (Spring Boot) desde la carpeta backend con su Dockerfile.
+# Los valores marcados con sync: false se ingresan en el panel de Render (son secretos o dependen de cada cuenta).
+services:
+  - type: web
+    name: hostal-deluxe-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: DATABASE_URL          # jdbc:postgresql://<host-de-neon>/<base>?sslmode=require
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: JWT_SECRET            # se genera solo, aleatorio
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: CORS_ORIGINS          # https://<tu-proyecto>.vercel.app
+        sync: false
+      - key: DNI_API_TOKEN
+        sync: false
+      - key: DEV_LOGIN
+        value: "false"
