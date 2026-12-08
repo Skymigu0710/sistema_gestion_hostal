@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Badge, Button, Card, ErrorBox, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { dateTime, hhmm, timeOnly, toLocalInput } from "@/lib/format";
 import { inputCls } from "@/components/ui";
 import type { Shift } from "@/lib/types";
@@ -23,6 +24,7 @@ type Action = { kind: "extend" | "start" | "close"; w: WorkerSession } | null;
 
 /** Turnos abiertos de los trabajadores: abrir para cubrir, extender o cerrar. */
 export function ShiftSessionsAdmin() {
+  const ro = useAuth().user?.role === "VIEWER"; // visualizador: solo lectura
   const [list, setList] = useState<WorkerSession[] | null>(null);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +102,7 @@ export function ShiftSessionsAdmin() {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {!w.shiftActive ? null : w.session ? (
+                  {ro || !w.shiftActive ? null : w.session ? (
                     <>
                       {!w.session.scheduled && (
                         <Button variant="secondary" className="!min-h-9" onClick={() => setAction({ kind: "extend", w })}>

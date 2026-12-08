@@ -45,13 +45,13 @@ public class RoomController {
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Room create(@Valid @RequestBody RoomReq req) {
         return rooms.save(apply(new Room(), req));
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Room update(@PathVariable Long id, @Valid @RequestBody RoomReq req) {
         Room r = rooms.findById(id).orElseThrow(() -> ApiException.notFound("Habitación no encontrada"));
         return rooms.save(apply(r, req));

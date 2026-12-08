@@ -61,6 +61,7 @@ export default function BlacklistPage() {
     <>
       <PageTitle title="Lista negra de clientes" />
       <div className="grid gap-4 lg:grid-cols-3">
+        {user?.role !== "VIEWER" && (
         <Card className="h-fit lg:order-2">
           <form onSubmit={add} className="space-y-3">
             <h2 className="font-bold text-blue-900">Agregar cliente</h2>
@@ -84,6 +85,7 @@ export default function BlacklistPage() {
             </Button>
           </form>
         </Card>
+        )}
 
         <div className="space-y-2 lg:order-1 lg:col-span-2">
           {list.map((b) => (

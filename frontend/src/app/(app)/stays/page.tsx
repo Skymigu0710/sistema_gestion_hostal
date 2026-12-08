@@ -8,13 +8,13 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useBusinessDay } from "@/lib/businessDay";
 import { dateTime, money, todayISO } from "@/lib/format";
-import { PAYMENT_LABEL, type PaymentMethod, type Shift, type Stay } from "@/lib/types";
+import { PAYMENT_LABEL, isAdminLike, type PaymentMethod, type Shift, type Stay } from "@/lib/types";
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
 export default function StaysPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = isAdminLike(user?.role);
   const businessDay = useBusinessDay();
   // Fechas elegidas; si no se eligieron, el día de operación actual (de madrugada todavía es el día anterior).
   const [fromSel, setFrom] = useState<string | null>(null);

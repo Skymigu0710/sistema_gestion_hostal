@@ -5,6 +5,7 @@ import { Select } from "@/components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, ErrorBox, Field, Modal, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export interface FieldDef {
   key: string;
@@ -56,6 +57,7 @@ function toPayload(fields: FieldDef[], form: Form) {
 }
 
 export function CrudTable<T extends { id: number }>({ title, endpoint, fields, columns, defaults, toForm, onSaved, select, deleteConfirm }: Props<T>) {
+  const ro = useAuth().user?.role === "VIEWER"; // visualizador: solo lectura
   const [rows, setRows] = useState<T[]>([]);
   const [editing, setEditing] = useState<T | "new" | null>(null);
   const [form, setForm] = useState<Form>(defaults);
@@ -123,7 +125,9 @@ export function CrudTable<T extends { id: number }>({ title, endpoint, fields, c
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <h2 className="font-bold text-blue-900">{title}</h2>
+        {!ro && (
         <Button onClick={() => open("new")}>+ Nuevo</Button>
+        )}
       </div>
       <ErrorBox message={editing ? null : error} />
       <div className="space-y-2">
@@ -137,9 +141,11 @@ export function CrudTable<T extends { id: number }>({ title, endpoint, fields, c
                 </div>
               ))}
             </div>
+            {!ro && (
             <Button variant="secondary" onClick={() => open(r)}>
               Editar
             </Button>
+            )}
           </Card>
         ))}
         {rows.length === 0 && <p className="text-sm text-slate-500">Sin registros todavía.</p>}

@@ -88,7 +88,7 @@ public class CashRegisterService {
         if (user.getRole() == Role.WORKER) {
             // Trabajador: solo lo que registró él desde que abrió su turno
             w = shifts.scope(user);
-            name = user.getShift().getName();
+            name = shifts.currentSession(user).map(x -> x.getShift().getName()).orElse("Mi turno");
             list = movements(w.start(), w.end()).stream().filter(m -> user.getId().equals(m.by())).toList();
         } else if (shiftId != null) {
             Shift s = shiftRepo.findById(shiftId).orElseThrow(() -> ApiException.notFound("Turno no encontrado"));
@@ -217,10 +217,18 @@ public class CashRegisterService {
         Set<Long> ids = list.stream().map(Movement::by).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, AppUser> byId = users.findAllById(ids).stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
         List<Shift> active = shifts.activeShifts();
+        Instant min = list.stream().map(Movement::at).min(Comparator.naturalOrder()).orElse(Instant.now());
+        Instant max = list.stream().map(Movement::at).max(Comparator.naturalOrder()).orElse(Instant.now());
+        List<ShiftSession> worked = list.isEmpty() ? List.of() : sessionRepo.findByOpenedAtLessThanAndExpiresAtGreaterThan(max.plusSeconds(1), min);
         return list.stream().filter(m -> {
             AppUser u = m.by() == null ? null : byId.get(m.by());
-            if (u != null && u.getRole() == Role.WORKER && u.getShift() != null) {
-                return u.getShift().getId().equals(shift.getId());
+            if (u != null && u.getRole() == Role.WORKER) {
+                // Turno que el trabajador tenía abierto en ese momento (p. ej. la cobertura de un descansero)
+                Optional<ShiftSession> ss = worked.stream().filter(x -> x.getUserId().equals(u.getId())
+                        && !x.getOpenedAt().isAfter(m.at())
+                        && m.at().isBefore(x.getClosedAt() != null ? x.getClosedAt().plusSeconds(1) : x.getExpiresAt())).findFirst();
+                if (ss.isPresent()) return ss.get().getShift().getId().equals(shift.getId());
+                if (u.getShift() != null) return u.getShift().getId().equals(shift.getId());
             }
             Shift at = shifts.shiftAt(m.at(), active);
             return at != null && at.getId().equals(shift.getId());
@@ -273,8 +281,8 @@ public class CashRegisterService {
         // Pago de la habitación al ingresar
         for (Stay s : stays.findByCheckInGreaterThanEqualAndCheckInLessThan(from, to)) {
             if (s.getEntryPaymentMethod() != null && s.getEntryPaidAmount().signum() > 0) {
-                list.add(new Movement(s.getCheckIn(), "Ingreso de habitación", room(s), s.getEntryPaymentMethod(), s.getEntryPaidAmount(),
-                        s.getId(), Category.ROOM, s.getCreatedBy()));
+                addPaid(list, s.getCheckIn(), "Ingreso de habitación", room(s), s.getEntryPaymentMethod(), s.getEntryPaymentMethod2(),
+                        s.getEntryPaidAmount(), s.getEntryAmount2(), s.getId(), Category.ROOM, s.getCreatedBy());
             }
         }
 
@@ -293,14 +301,16 @@ public class CashRegisterService {
             if (sale.getPaymentMethod() == null) continue;
             String items = sale.getItems().stream().map(i -> i.getQuantity() + "× " + i.getProductName()).collect(Collectors.joining(", "));
             Stay s = sale.getStayId() == null ? null : byId.get(sale.getStayId());
-            list.add(new Movement(sale.getCreatedAt(), s == null ? "Venta de productos" : "Productos en habitación",
-                    s == null ? items : room(s) + " · " + items, sale.getPaymentMethod(), sale.getTotal(), sale.getStayId(), Category.PRODUCT, sale.getCreatedBy()));
+            addPaid(list, sale.getCreatedAt(), s == null ? "Venta de productos" : "Productos en habitación",
+                    s == null ? items : room(s) + " · " + items, sale.getPaymentMethod(), sale.getPaymentMethod2(),
+                    sale.getTotal(), sale.getAmount2(), sale.getStayId(), Category.PRODUCT, sale.getCreatedBy());
         }
         // Tiempo extra pagado en el momento
         for (StayExtra e : extraList) {
             if (e.getKind() != StayExtra.Kind.MANUAL || e.getPaymentMethod() == null) continue;
-            list.add(new Movement(e.getCreatedAt(), "Tiempo extra +" + e.getMinutes() + " min", room(byId.get(e.getStayId())),
-                    e.getPaymentMethod(), e.getAmount(), e.getStayId(), Category.EXTRA, e.getCreatedBy()));
+            String concept = e.getName() != null ? "Extra: " + e.getName() : "Tiempo extra +" + e.getMinutes() + " min";
+            addPaid(list, e.getCreatedAt(), concept, room(byId.get(e.getStayId())), e.getPaymentMethod(), e.getPaymentMethod2(),
+                    e.getAmount(), e.getAmount2(), e.getStayId(), Category.EXTRA, e.getCreatedBy());
         }
         // Cambios de habitación, cobros al salir y devoluciones
         for (StayPayment p : payList) {
@@ -314,7 +324,8 @@ public class CashRegisterService {
                 case CHECKOUT -> Category.EXTRA;
                 case REFUND -> Category.REFUND;
             };
-            list.add(new Movement(p.getCreatedAt(), concept, room(byId.get(p.getStayId())), p.getPaymentMethod(), p.getAmount(), p.getStayId(), cat, p.getCreatedBy()));
+            addPaid(list, p.getCreatedAt(), concept, room(byId.get(p.getStayId())), p.getPaymentMethod(), p.getPaymentMethod2(),
+                    p.getAmount(), p.getAmount2(), p.getStayId(), cat, p.getCreatedBy());
         }
         // Vuelto entregado por Yape: el efectivo recibido de más queda en caja y sale por Yape.
         for (CashChange c : changes.findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(from, to)) {
@@ -326,6 +337,17 @@ public class CashRegisterService {
 
         list.sort(Comparator.comparing(Movement::at));
         return list;
+    }
+
+    /** Agrega un cobro; si se pagó en dos partes, lo separa en dos movimientos (uno por forma de pago). */
+    private void addPaid(List<Movement> list, Instant at, String concept, String detail, PaymentMethod m, PaymentMethod m2,
+                         BigDecimal amount, BigDecimal amount2, Long stayId, Category cat, Long by) {
+        if (m2 != null && amount2 != null && amount2.signum() > 0 && amount.compareTo(amount2) > 0) {
+            list.add(new Movement(at, concept, detail, m, amount.subtract(amount2), stayId, cat, by));
+            list.add(new Movement(at, concept + " (2ª parte)", detail, m2, amount2, stayId, cat, by));
+        } else {
+            list.add(new Movement(at, concept, detail, m, amount, stayId, cat, by));
+        }
     }
 
     private String room(Stay s) {

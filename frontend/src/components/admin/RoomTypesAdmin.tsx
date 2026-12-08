@@ -4,12 +4,14 @@ import { Select } from "@/components/Select";
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, ErrorBox, Field, Modal, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { hhmm, money } from "@/lib/format";
 import { rateLabel, type BillingMode, type RoomRate, type RoomType } from "@/lib/types";
 
 type Editing = { kind: "type"; item: RoomType | null } | { kind: "rate"; type: RoomType; item: RoomRate | null } | null;
 
 export function RoomTypesAdmin({ onChanged }: { onChanged?: () => void }) {
+  const ro = useAuth().user?.role === "VIEWER"; // visualizador: solo lectura
   const [types, setTypes] = useState<RoomType[]>([]);
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +34,9 @@ export function RoomTypesAdmin({ onChanged }: { onChanged?: () => void }) {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <h2 className="font-bold text-blue-900">Tipos de habitación y tarifas</h2>
+        {!ro && (
         <Button onClick={() => setEditing({ kind: "type", item: null })}>+ Nuevo tipo</Button>
+        )}
       </div>
       <ErrorBox message={editing ? null : error} />
 
@@ -43,9 +47,11 @@ export function RoomTypesAdmin({ onChanged }: { onChanged?: () => void }) {
               <strong className="text-slate-900">{t.name}</strong>
               <Badge tone={t.active ? "green" : "slate"}>{t.active ? "Activo" : "Inactivo"}</Badge>
             </div>
+            {!ro && (
             <Button variant="secondary" onClick={() => setEditing({ kind: "type", item: t })}>
               Editar
             </Button>
+            )}
           </div>
 
           <ul className="space-y-1.5">
@@ -55,17 +61,22 @@ export function RoomTypesAdmin({ onChanged }: { onChanged?: () => void }) {
                   <strong>{rateLabel(r)}</strong> · {money(r.price)}
                   {r.mode === "NIGHT" && ` · salida ${hhmm(r.checkoutTime ?? "")}`}
                 </span>
+                {!ro && (
                 <Button variant="ghost" className="!min-h-9" onClick={() => setEditing({ kind: "rate", type: t, item: r })}>
                   Editar
                 </Button>
+                )}
               </li>
             ))}
             {t.rates.length === 0 && <li className="text-sm text-slate-500">Sin tarifas. Agrega al menos una.</li>}
           </ul>
 
+          {!ro && (
+
           <Button variant="secondary" className="w-full" onClick={() => setEditing({ kind: "rate", type: t, item: null })}>
             + Agregar tarifa
           </Button>
+          )}
         </Card>
       ))}
 

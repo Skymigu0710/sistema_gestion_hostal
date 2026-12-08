@@ -51,7 +51,7 @@ public class CustomerController {
     }
 
     @DeleteMapping("/blacklist/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public void remove(@PathVariable Long id) {
         BlacklistEntry e = blacklist.findById(id).orElseThrow(() -> ApiException.notFound("Registro no encontrado"));
         e.setActive(false);

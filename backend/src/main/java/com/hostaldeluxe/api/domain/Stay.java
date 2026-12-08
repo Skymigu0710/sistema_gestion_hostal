@@ -68,6 +68,22 @@ public class Stay {
     @Enumerated(EnumType.STRING)
     private PaymentMethod entryPaymentMethod;
 
+    /** Pago del ingreso en dos partes: segunda forma de pago y su monto (la primera es el resto). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "entry_payment_method2")
+    private PaymentMethod entryPaymentMethod2;
+
+    @Column(name = "entry_amount2")
+    private BigDecimal entryAmount2;
+
+    public enum Parking { CAR, MOTO }
+
+    /** Cochera (gratis): tipo de vehículo y nota para identificarlo (color, placa). */
+    @Enumerated(EnumType.STRING)
+    private Parking parking;
+
+    private String parkingNote;
+
     /** Forma de pago de lo cobrado al salir (tiempo extra y productos). */
     @Enumerated(EnumType.STRING)
     private PaymentMethod paymentMethod;

@@ -35,11 +35,14 @@ public class ShiftService {
 
     private final ShiftRepository shifts;
     private final ShiftSessionRepository sessions;
+    private final com.hostaldeluxe.api.repo.WorkerScheduleRepository schedule;
     private final ZoneId zone;
 
-    public ShiftService(ShiftRepository shifts, ShiftSessionRepository sessions, AppProperties props) {
+    public ShiftService(ShiftRepository shifts, ShiftSessionRepository sessions,
+                        com.hostaldeluxe.api.repo.WorkerScheduleRepository schedule, AppProperties props) {
         this.shifts = shifts;
         this.sessions = sessions;
+        this.schedule = schedule;
         this.zone = ZoneId.of(props.timezone());
     }
 
@@ -49,7 +52,7 @@ public class ShiftService {
 
     /** Null para el administrador (sin restricción). Para el trabajador, desde que abrió su turno hasta que vence. */
     public Window scope(AppUser user) {
-        if (user.getRole() == Role.ADMIN) {
+        if (user.getRole() == Role.ADMIN || user.getRole() == Role.VIEWER) {
             return null;
         }
         ShiftSession s = currentSession(user)
@@ -59,12 +62,9 @@ public class ShiftService {
 
     /** Turno abierto y vigente. Si el turno asignado está desactivado, no hay turno válido. */
     public Optional<ShiftSession> currentSession(AppUser user) {
-        if (!hasActiveShift(user)) {
-            return Optional.empty();
-        }
         Instant now = Instant.now();
         return sessions.findFirstByUserIdAndClosedAtIsNullAndExpiresAtAfterOrderByOpenedAtDesc(user.getId(), now)
-                .filter(s -> s.isOpen(now));
+                .filter(s -> s.isOpen(now) && s.getShift().isActive());
     }
 
     /** Turno habilitado o abierto (no cerrado ni vencido), haya empezado o no. */
@@ -90,34 +90,71 @@ public class ShiftService {
      * hasta 1 h después del fin; vence 1 h después del fin si no se cierra.
      */
     public ShiftSession openSession(AppUser user) {
-        requireActiveShift(user, "Tu usuario");
         Instant now = Instant.now();
-        Shift shift = user.getShift();
         Optional<ShiftSession> existing = pendingOrOpen(user);
         if (existing.isPresent()) {
             ShiftSession s = existing.get();
-            if (s.isOpen(now)) {
+            if (s.isOpen(now) && s.getShift().isActive()) {
                 return s;
             }
             // Habilitado por el administrador para más tarde: si ya está en su margen normal, empieza ahora.
-            if (occurrenceFor(shift, now).isPresent()) {
+            if (s.getShift().isActive() && occurrenceFor(s.getShift(), now).isPresent()) {
                 s.setOpenedAt(now);
                 return sessions.save(s);
             }
             throw ApiException.forbidden("Tu turno fue habilitado desde las "
                     + s.getOpenedAt().atZone(zone).toLocalTime().withSecond(0).withNano(0) + ". Ingresa a partir de esa hora.");
         }
-        Window occurrence = occurrenceFor(shift, now)
-                .orElseThrow(() -> ApiException.forbidden("Tu turno " + shift.getName() + " (" + shift.getStartTime() + "–"
-                        + shift.getEndTime() + ") no está en horario. Puedes ingresar desde 1 hora antes y hasta 1 hora después de tu horario."));
+        Plan plan = planFor(user, now);
         ShiftSession s = new ShiftSession();
         s.setUserId(user.getId());
-        s.setShift(shift);
+        s.setShift(plan.shift());
         s.setOpenedAt(now);
-        s.setExpiresAt(occurrence.end().plus(LATE));
+        s.setExpiresAt(plan.window().end().plus(LATE));
         return sessions.save(s);
     }
 
+    /** Turno que corresponde trabajar ahora: una cobertura del calendario o su turno fijo (si no es su día de descanso). */
+    private record Plan(Shift shift, Window window) {}
+
+    private static final java.time.format.DateTimeFormatter DAY = java.time.format.DateTimeFormatter.ofPattern("dd/MM");
+
+    private Plan planFor(AppUser user, Instant now) {
+        LocalDate today = now.atZone(zone).toLocalDate();
+        List<com.hostaldeluxe.api.domain.WorkerSchedule> entries =
+                schedule.findByUserIdAndDateBetween(user.getId(), today.minusDays(1), today.plusDays(1));
+        // 1. Cobertura asignada en el calendario (descansero o cambio de turno)
+        for (var e : entries) {
+            if (e.getType() != com.hostaldeluxe.api.domain.WorkerSchedule.Type.COVER || e.getShift() == null || !e.getShift().isActive()) continue;
+            Window w = windowOn(e.getShift(), e.getDate());
+            Instant from = e.getFromTime() != null ? e.getDate().atTime(e.getFromTime()).atZone(zone).toInstant() : w.start().minus(EARLY);
+            if (!now.isBefore(from) && now.isBefore(w.end().plus(LATE))) {
+                return new Plan(e.getShift(), w);
+            }
+        }
+        // 2. Turno fijo
+        Shift shift = user.getShift();
+        if (shift == null) {
+            String next = schedule.findByUserIdAndDateGreaterThanEqualOrderByDateAsc(user.getId(), today).stream()
+                    .filter(e -> e.getType() == com.hostaldeluxe.api.domain.WorkerSchedule.Type.COVER && e.getShift() != null)
+                    .findFirst()
+                    .map(e -> " Tu próxima cobertura es el " + e.getDate().format(DAY) + " (" + e.getShift().getName() + ")"
+                            + (e.getFromTime() != null ? " desde las " + e.getFromTime() : "") + ".")
+                    .orElse("");
+            throw ApiException.forbidden("No tienes un turno asignado para este momento." + next);
+        }
+        requireActiveShift(user, "Tu usuario");
+        Window occ = occurrenceFor(shift, now)
+                .orElseThrow(() -> ApiException.forbidden("Tu turno " + shift.getName() + " (" + shift.getStartTime() + "–"
+                        + shift.getEndTime() + ") no está en horario. Puedes ingresar desde 1 hora antes y hasta 1 hora después de tu horario."));
+        LocalDate occDate = occ.start().atZone(zone).toLocalDate();
+        boolean rest = entries.stream().anyMatch(e -> e.getType() == com.hostaldeluxe.api.domain.WorkerSchedule.Type.REST
+                && e.getDate().equals(occDate));
+        if (rest) {
+            throw ApiException.forbidden("El " + occDate.format(DAY) + " es tu día de descanso. No puedes ingresar.");
+        }
+        return new Plan(shift, occ);
+    }
     public void closeSession(AppUser user) {
         ShiftSession s = currentSession(user).orElseThrow(() -> ApiException.conflict("No tienes un turno abierto"));
         s.setClosedAt(Instant.now());
@@ -157,6 +194,9 @@ public class ShiftService {
     public ShiftSession startSessionFrom(AppUser worker, Instant from, AppUser admin) {
         if (worker.getRole() != Role.WORKER || !worker.isActive() || worker.getDeletedAt() != null) {
             throw ApiException.badRequest("Solo se puede habilitar a un trabajador activo");
+        }
+        if (worker.getShift() == null) {
+            throw ApiException.badRequest("No tiene turno fijo (descansero): asígnale una cobertura en Admin → Calendario");
         }
         requireActiveShift(worker, "El trabajador");
         if (pendingOrOpen(worker).isPresent()) {
@@ -284,7 +324,11 @@ public class ShiftService {
         return null;
     }
 
+    /** Turno al que se atribuye un registro: el que el trabajador tiene abierto (puede ser una cobertura). */
     public Shift shiftFor(AppUser user) {
-        return user.getRole() == Role.WORKER ? user.getShift() : shiftAt(Instant.now());
+        if (user.getRole() == Role.WORKER) {
+            return currentSession(user).map(ShiftSession::getShift).orElse(user.getShift());
+        }
+        return shiftAt(Instant.now());
     }
 }

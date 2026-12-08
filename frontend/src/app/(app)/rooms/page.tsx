@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckInForm } from "@/components/rooms/CheckInForm";
 import { StayPanel } from "@/components/rooms/StayPanel";
+import { StayDetail } from "@/components/rooms/StayDetail";
+import { useAuth } from "@/lib/auth";
 import { Badge, Button, ErrorBox, Modal, PageTitle, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { money, timeOnly } from "@/lib/format";
-import { STATUS_LABEL, rateLabel, type RoomStatus, type RoomView } from "@/lib/types";
+import { STATUS_LABEL, canEdit, rateLabel, type RoomStatus, type RoomView } from "@/lib/types";
 
 type Tab = "available" | "occupied" | "other";
 
@@ -27,6 +29,7 @@ export default function RoomsPage() {
   const [tab, setTab] = useState<Tab>("available");
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const editable = canEdit(useAuth().user?.role);
 
   const load = useCallback(async () => {
     try {
@@ -163,7 +166,9 @@ export default function RoomsPage() {
 
       {selected && (
         <Modal title={`Habitación ${selected.room.number}`} onClose={close}>
-          {selected.room.status === "AVAILABLE" && (
+          {!editable && selected.room.status !== "OCCUPIED" && <p className="text-sm text-slate-600">Estado: {STATUS_LABEL[selected.room.status]}. (Solo lectura)</p>}
+          {!editable && selected.room.status === "OCCUPIED" && selected.activeStay && <StayDetail stayId={selected.activeStay.id} />}
+          {editable && selected.room.status === "AVAILABLE" && (
             <CheckInForm
               room={selected.room}
               onDone={() => {
@@ -172,7 +177,7 @@ export default function RoomsPage() {
               }}
             />
           )}
-          {selected.room.status === "OCCUPIED" && selected.activeStay && (
+          {editable && selected.room.status === "OCCUPIED" && selected.activeStay && (
             <StayPanel
               stayId={selected.activeStay.id}
               onChanged={load}
@@ -182,7 +187,7 @@ export default function RoomsPage() {
               }}
             />
           )}
-          {(selected.room.status === "CLEANING" || selected.room.status === "MAINTENANCE") && (
+          {editable && (selected.room.status === "CLEANING" || selected.room.status === "MAINTENANCE") && (
             <div className="space-y-3">
               <p className="text-sm text-slate-600">Estado actual: {STATUS_LABEL[selected.room.status]}.</p>
               <Button className="w-full" onClick={() => setStatus(selected.room.id, "AVAILABLE")}>
@@ -190,7 +195,7 @@ export default function RoomsPage() {
               </Button>
             </div>
           )}
-          {selected.room.status === "AVAILABLE" && (
+          {editable && selected.room.status === "AVAILABLE" && (
             <div className="mt-3 text-center">
               <button className="text-xs text-slate-500 underline" onClick={() => setStatus(selected.room.id, "MAINTENANCE")}>
                 Poner en mantenimiento

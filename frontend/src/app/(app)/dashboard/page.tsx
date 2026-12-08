@@ -8,7 +8,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useBusinessDay } from "@/lib/businessDay";
 import { money } from "@/lib/format";
-import { PAYMENT_LABEL, type Dashboard, type Granularity, type PaymentMethod, type Point } from "@/lib/types";
+import { PAYMENT_LABEL, isAdminLike, type Dashboard, type Granularity, type PaymentMethod, type Point } from "@/lib/types";
 
 const MONTHS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -68,7 +68,7 @@ function seriesToBars(series: Point[], gran: Granularity): BarDatum[] {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = isAdminLike(user?.role);
   const now = new Date();
   const [gran, setGran] = useState<Granularity>("DAY");
   const businessDay = useBusinessDay();

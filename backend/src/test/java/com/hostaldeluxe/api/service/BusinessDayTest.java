@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class BusinessDayTest {
     private static final ZoneId LIMA = ZoneId.of("America/Lima");
     private static final LocalTime START = LocalTime.of(7, 30);
-    private final ShiftService shifts = new ShiftService(null, null,
+    private final ShiftService shifts = new ShiftService(null, null, null,
             new AppProperties("America/Lima", null, null, false, null, null, null));
 
     private Instant at(int day, int hour, int minute) {

@@ -14,6 +14,10 @@ public interface StayRepository extends JpaRepository<Stay, Long> {
 
     List<Stay> findByCheckInGreaterThanEqualAndCheckInLessThan(Instant from, Instant to);
 
+    long countByStatusAndParking(Stay.Status status, Stay.Parking parking);
+
+    List<Stay> findByStatusAndParkingIsNotNull(Stay.Status status);
+
     /** Estadías visibles para un turno: activas, o con ingreso/salida dentro de la ventana. */
     @Query("select s from Stay s where s.status = com.hostaldeluxe.api.domain.Stay.Status.ACTIVE "
             + "or (s.checkIn >= :from and s.checkIn < :to) "

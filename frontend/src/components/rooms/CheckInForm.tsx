@@ -1,12 +1,12 @@
 "use client";
 
 import { Select } from "@/components/Select";
-import { CashInput, cashPayload, cashValid, emptyCash, type CashState } from "@/components/CashInput";
+import { PaymentPicker, emptyPay, payPayload, payValid, type PayState } from "@/components/PaymentPicker";
 import { useEffect, useState } from "react";
 import { Button, ErrorBox, Field, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { hhmm, money, todayISO } from "@/lib/format";
-import { PAYMENT_LABEL, rateLabel, type BillingMode, type DniLookup, type PaymentMethod, type Promotion, type Room } from "@/lib/types";
+import { rateLabel, type BillingMode, type DniLookup, type Parking, type ParkingStatus, type Promotion, type Room } from "@/lib/types";
 
 export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }) {
   const type = room.roomType;
@@ -19,8 +19,10 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
   const [ignoreBlacklist, setIgnoreBlacklist] = useState(false);
   const [promotionId, setPromotionId] = useState("");
   const [rateId, setRateId] = useState<number | null>(rates.length === 1 ? rates[0].id : null);
-  const [payment, setPayment] = useState<PaymentMethod | null>(null);
-  const [cash, setCash] = useState<CashState>(emptyCash);
+  const [pay, setPay] = useState<PayState>(emptyPay);
+  const [parking, setParking] = useState<Parking | null>(null);
+  const [parkingNote, setParkingNote] = useState("");
+  const [parkingInfo, setParkingInfo] = useState<ParkingStatus | null>(null);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +62,13 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
     });
   }, [type.id]);
 
+  useEffect(() => {
+    api<ParkingStatus>("/api/stays/parking").then(setParkingInfo).catch(() => setParkingInfo(null));
+  }, []);
+
+  const carFree = parkingInfo ? parkingInfo.carSpaces - parkingInfo.carUsed : 0;
+  const motoFree = parkingInfo ? parkingInfo.motoSpaces - parkingInfo.motoUsed : 0;
+
   async function search() {
     setError(null);
     setInfo(null);
@@ -84,7 +93,8 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!hasTariff || !payment || (payment === "CASH" && !cashValid(cash, finalPrice))) return;
+    if (!hasTariff || !payValid(pay, finalPrice)) return;
+    const p = payPayload(pay, finalPrice);
     setError(null);
     setBusy(true);
     try {
@@ -96,11 +106,13 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
           customerName: name,
           rateId: custom ? null : rate?.id,
           custom: custom ? { mode: customMode, price: Number(customPrice), hours: customMode === "HOURLY" ? Number(customHours) : null } : null,
-          entryPaymentMethod: payment,
-          cash: payment === "CASH" ? cashPayload(cash, finalPrice) : null,
+          entryPaymentMethod: p.paymentMethod,
+          entrySplit: p.split,
+          cash: p.cash,
+          parking,
+          parkingNote: parking ? parkingNote || null : null,
           promotionId: promotionId ? Number(promotionId) : null,
-          // La hora de ingreso se toma del reloj del dispositivo en el momento del registro.
-          checkIn: new Date().toISOString(),
+          // La hora de ingreso la pone el servidor (no se puede alterar cambiando la hora del dispositivo).
           notes: notes || null,
           ignoreBlacklist,
         },
@@ -251,22 +263,34 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
         </div>
       )}
 
-      <Field label="Forma de pago">
-        <div className="grid grid-cols-3 gap-2">
-          {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setPayment(m)}
-              className={`min-h-12 rounded-lg border text-sm font-semibold ${payment === m ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}
-            >
-              {PAYMENT_LABEL[m]}
-            </button>
-          ))}
-        </div>
-      </Field>
+      <PaymentPicker total={finalPrice} value={pay} onChange={setPay} />
 
-      {payment === "CASH" && hasTariff && finalPrice > 0 && <CashInput due={finalPrice} value={cash} onChange={setCash} />}
+      <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+        <span className="block text-sm font-medium text-slate-700">Cochera (gratis)</span>
+        <div className="grid grid-cols-3 gap-2">
+          {([null, "CAR", "MOTO"] as const).map((k) => {
+            const free = k === "CAR" ? carFree : k === "MOTO" ? motoFree : 1;
+            return (
+              <button
+                key={k ?? "none"}
+                type="button"
+                disabled={k !== null && free <= 0}
+                onClick={() => setParking(k)}
+                className={`min-h-11 rounded-lg border px-1 text-sm font-semibold disabled:opacity-40 ${parking === k ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}
+              >
+                {k === null ? "No usa" : k === "CAR" ? "Carro" : "Moto"}
+                {k !== null && <span className="block text-[11px] font-normal">{free > 0 ? `${free} libre${free === 1 ? "" : "s"}` : "sin espacio"}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {parkingInfo && parkingInfo.carSpaces === 0 && parkingInfo.motoSpaces === 0 && (
+          <p className="text-xs text-slate-500">El administrador aún no configuró los espacios de cochera.</p>
+        )}
+        {parking && (
+          <input className={inputCls} placeholder="Nota: placa, color, modelo…" value={parkingNote} onChange={(e) => setParkingNote(e.target.value)} maxLength={120} />
+        )}
+      </div>
 
       <Field label="Notas">
         <input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} />
@@ -277,7 +301,7 @@ export function CheckInForm({ room, onDone }: { room: Room; onDone: () => void }
       </p>
 
       <ErrorBox message={error} />
-      <Button type="submit" className="w-full" disabled={busy || !!blocked || dni.length !== 8 || !payment || !hasTariff || (payment === "CASH" && !cashValid(cash, finalPrice))}>
+      <Button type="submit" className="w-full" disabled={busy || !!blocked || dni.length !== 8 || !hasTariff || !payValid(pay, finalPrice)}>
         {hasTariff ? `Registrar ingreso · ${money(finalPrice)}` : "Registrar ingreso"}
       </Button>
     </form>

@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 /** Turnos abiertos de los trabajadores: el administrador puede abrir para cubrir, extender y cerrar. */
 @RestController
 @RequestMapping("/api/shift-sessions")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
 public class ShiftSessionController {
     public record UntilReq(@NotNull Instant until) {}
 

@@ -1,4 +1,48 @@
-export type Role = "ADMIN" | "WORKER";
+export type Role = "ADMIN" | "WORKER" | "VIEWER";
+
+/** Administrador o visualizador: ven todo (el visualizador no puede modificar). */
+export const isAdminLike = (role?: Role | null) => role === "ADMIN" || role === "VIEWER";
+
+/** Puede registrar o modificar datos (todos menos el visualizador). */
+export const canEdit = (role?: Role | null) => !!role && role !== "VIEWER";
+
+export const ROLE_LABEL: Record<Role, string> = { ADMIN: "Administrador", WORKER: "Trabajador", VIEWER: "Visualizador" };
+
+export type ExtraCategory = "INCIDENT" | "HOURS" | "PERSON" | "OTHER";
+
+export const EXTRA_CATEGORY_LABEL: Record<ExtraCategory, string> = {
+  INCIDENT: "Incidentes",
+  HOURS: "Horas",
+  PERSON: "Persona extra",
+  OTHER: "Otros",
+};
+
+export interface ExtraItem {
+  id: number;
+  category: ExtraCategory;
+  name: string;
+  price: number;
+  minutes: number;
+  active: boolean;
+}
+
+export type Parking = "CAR" | "MOTO";
+
+export interface ParkingStatus {
+  carSpaces: number;
+  motoSpaces: number;
+  carUsed: number;
+  motoUsed: number;
+  spots: { stayId: number; room: string; type: Parking; note: string | null }[];
+}
+
+export interface RecordEdit {
+  id: number;
+  at: string;
+  userName: string | null;
+  entity: string;
+  changes: string;
+}
 export type PaymentMethod = "CASH" | "YAPE" | "CARD";
 export type RoomStatus = "AVAILABLE" | "OCCUPIED" | "CLEANING" | "MAINTENANCE";
 
@@ -68,6 +112,10 @@ export interface Stay {
   productsAmount: number;
   totalAmount: number;
   paidAmount: number;
+  entryPaymentMethod2?: PaymentMethod | null;
+  entryAmount2?: number | null;
+  parking?: Parking | null;
+  parkingNote?: string | null;
   entryPaymentMethod: PaymentMethod | null;
   paymentMethod: PaymentMethod | null;
   status: "ACTIVE" | "CLOSED" | "CANCELLED";
@@ -97,6 +145,8 @@ export interface Sale {
   id: number;
   stayId: number | null;
   createdBy?: number | null;
+  paymentMethod2?: PaymentMethod | null;
+  amount2?: number | null;
   total: number;
   paymentMethod: PaymentMethod | null;
   createdAt: string;
@@ -109,6 +159,11 @@ export interface StayExtra {
   minutes: number;
   amount: number;
   paymentMethod: PaymentMethod | null;
+  paymentMethod2?: PaymentMethod | null;
+  amount2?: number | null;
+  itemId?: number | null;
+  category?: ExtraCategory | null;
+  name?: string | null;
   createdAt: string;
   createdBy?: number | null;
 }
@@ -117,6 +172,8 @@ export interface StayPayment {
   id: number;
   concept: "ROOM_CHANGE" | "CHECKOUT" | "REFUND";
   paymentMethod: PaymentMethod;
+  paymentMethod2?: PaymentMethod | null;
+  amount2?: number | null;
   /** Negativo = devolución al cliente. */
   amount: number;
   createdAt: string;

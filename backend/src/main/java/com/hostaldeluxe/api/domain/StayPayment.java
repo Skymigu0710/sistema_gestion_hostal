@@ -32,6 +32,14 @@ public class StayPayment {
     @Column(nullable = false)
     private PaymentMethod paymentMethod;
 
+    /** Pago en dos partes: segunda forma de pago y su monto (la primera es el resto). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method2")
+    private PaymentMethod paymentMethod2;
+
+    @Column(name = "amount2")
+    private BigDecimal amount2;
+
     private BigDecimal amount;
 
     @Column(name = "created_by")

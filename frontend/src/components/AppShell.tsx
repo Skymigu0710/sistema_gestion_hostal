@@ -7,6 +7,7 @@ import { Dialog } from "./Dialog";
 import { api, errorMessage, tokenStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { hhmm, timeOnly } from "@/lib/format";
+import { ROLE_LABEL, isAdminLike } from "@/lib/types";
 import { Button, ErrorBox, Spinner } from "./ui";
 
 const NAV = [
@@ -69,7 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (loading || !user || blocked) return <Spinner />;
 
-  const items = NAV.filter((n) => !n.adminOnly || user.role === "ADMIN");
+  const items = NAV.filter((n) => !n.adminOnly || isAdminLike(user.role));
   const active = (href: string) => path === href || path.startsWith(href + "/");
   const mainItems = items.filter((n) => MOBILE_MAIN.includes(n.href));
   const moreItems = items.filter((n) => !MOBILE_MAIN.includes(n.href));
@@ -97,7 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="border-t border-blue-800 pt-3 text-sm">
           <div className="font-semibold">{user.name}</div>
           <div className="text-xs text-blue-200">
-            {user.role === "ADMIN" ? "Administrador" : `Turno ${user.shift?.name ?? "—"} ${user.shift ? `(${hhmm(user.shift.startTime)}–${hhmm(user.shift.endTime)})` : ""}`}
+            {user.role !== "WORKER" ? ROLE_LABEL[user.role] : `Turno ${user.shift?.name ?? "—"} ${user.shift ? `(${hhmm(user.shift.startTime)}–${hhmm(user.shift.endTime)})` : ""}`}
           </div>
           {session && (
             <div className="mt-1 text-xs text-blue-200">
@@ -130,7 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden />
               <span className="truncate">
                 {user.name}
-                {user.role === "ADMIN" && <span className="font-normal text-blue-200"> · Administrador</span>}
+                {user.role !== "WORKER" && <span className="font-normal text-blue-200"> · {ROLE_LABEL[user.role]}</span>}
               </span>
             </div>
           </div>

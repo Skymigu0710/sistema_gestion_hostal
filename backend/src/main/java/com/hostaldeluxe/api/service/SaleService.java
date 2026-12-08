@@ -20,7 +20,8 @@ import java.util.List;
 public class SaleService {
     public record ItemReq(@NotNull Long productId, @Min(1) int quantity) {}
 
-    public record CreateSale(@NotEmpty @Valid List<ItemReq> items, @NotNull PaymentMethod paymentMethod, @Valid CashInfo cash) {}
+    public record CreateSale(@NotEmpty @Valid List<ItemReq> items, @NotNull PaymentMethod paymentMethod, @Valid CashInfo cash,
+                             Payments.Split split) {}
 
     private final SaleRepository sales;
     private final ProductRepository products;
@@ -37,10 +38,12 @@ public class SaleService {
     @Transactional
     public Sale createStandalone(CreateSale req, AppUser user) {
         shifts.scope(user); // valida que el trabajador tenga turno
-        Sale sale = sales.save(build(req.items(), user, null, req.paymentMethod()));
-        if (req.paymentMethod() == PaymentMethod.CASH) {
-            cashService.record(req.cash(), sale.getTotal(), null, sale.getId(), user);
-        }
+        Sale built = build(req.items(), user, null, req.paymentMethod());
+        Payments.Split split = Payments.check(req.split(), req.paymentMethod(), built.getTotal());
+        built.setPaymentMethod2(split == null ? null : split.method());
+        built.setAmount2(split == null ? null : split.amount());
+        Sale sale = sales.save(built);
+        cashService.record(req.cash(), Payments.cashPart(req.paymentMethod(), split, sale.getTotal()), null, sale.getId(), user);
         return sale;
     }
 

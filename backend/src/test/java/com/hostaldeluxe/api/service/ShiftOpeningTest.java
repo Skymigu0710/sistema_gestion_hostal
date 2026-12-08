@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Un turno se puede abrir desde 1 h antes de su horario y hasta 1 h después del fin. */
 class ShiftOpeningTest {
     private static final ZoneId LIMA = ZoneId.of("America/Lima");
-    private final ShiftService service = new ShiftService(null, null,
+    private final ShiftService service = new ShiftService(null, null, null,
             new AppProperties("America/Lima", null, null, false, null, null, null));
 
     private Shift shift(int sh, int sm, int eh, int em) {

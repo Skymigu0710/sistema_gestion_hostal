@@ -40,7 +40,7 @@ public class RoomTypeController {
     }
 
     @PostMapping("/room-types")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public RoomType create(@Valid @RequestBody TypeReq req) {
         RoomType t = new RoomType();
         t.setName(req.name().trim());
@@ -49,7 +49,7 @@ public class RoomTypeController {
     }
 
     @PutMapping("/room-types/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public RoomType update(@PathVariable Long id, @Valid @RequestBody TypeReq req) {
         RoomType t = types.findById(id).orElseThrow(() -> ApiException.notFound("Tipo no encontrado"));
         t.setName(req.name().trim());
@@ -58,7 +58,7 @@ public class RoomTypeController {
     }
 
     @PostMapping("/room-types/{id}/rates")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     @Transactional
     public RoomRate addRate(@PathVariable Long id, @Valid @RequestBody RateReq req) {
         RoomType t = types.findById(id).orElseThrow(() -> ApiException.notFound("Tipo no encontrado"));
@@ -68,7 +68,7 @@ public class RoomTypeController {
     }
 
     @PutMapping("/rates/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     @Transactional
     public RoomRate updateRate(@PathVariable Long id, @Valid @RequestBody RateReq req) {
         RoomRate r = rates.findById(id).orElseThrow(() -> ApiException.notFound("Tarifa no encontrada"));

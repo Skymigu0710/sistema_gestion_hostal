@@ -15,7 +15,9 @@ import java.util.Set;
 public class SettingService {
     public static final String EXTRA_HOUR = "extra_hour_price";
     public static final String EXTRA_HALF_HOUR = "extra_half_hour_price";
-    private static final Set<String> ALLOWED = Set.of(EXTRA_HOUR, EXTRA_HALF_HOUR);
+    public static final String PARKING_CAR = "parking_car_spaces";
+    public static final String PARKING_MOTO = "parking_moto_spaces";
+    private static final Set<String> ALLOWED = Set.of(EXTRA_HOUR, EXTRA_HALF_HOUR, PARKING_CAR, PARKING_MOTO);
 
     private final SettingRepository repo;
 
@@ -31,6 +33,8 @@ public class SettingService {
         Map<String, BigDecimal> m = new LinkedHashMap<>();
         m.put(EXTRA_HOUR, decimal(EXTRA_HOUR, new BigDecimal("10")));
         m.put(EXTRA_HALF_HOUR, decimal(EXTRA_HALF_HOUR, new BigDecimal("5")));
+        m.put(PARKING_CAR, decimal(PARKING_CAR, BigDecimal.ZERO));
+        m.put(PARKING_MOTO, decimal(PARKING_MOTO, BigDecimal.ZERO));
         return m;
     }
 

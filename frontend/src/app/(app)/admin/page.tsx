@@ -6,12 +6,13 @@ import { Badge, Button, Card, ErrorBox, Field, PageTitle, Spinner, inputCls } fr
 import { CrudTable } from "@/components/admin/CrudTable";
 import { RoomTypesAdmin } from "@/components/admin/RoomTypesAdmin";
 import { ShiftSessionsAdmin } from "@/components/admin/ShiftSessionsAdmin";
+import { ParkingAdmin, ScheduleAdmin } from "@/components/admin/OperationsAdmin";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { hhmm, money } from "@/lib/format";
-import { STATUS_LABEL, type Product, type Promotion, type Room, type RoomType, type Shift, type User } from "@/lib/types";
+import { EXTRA_CATEGORY_LABEL, ROLE_LABEL, STATUS_LABEL, isAdminLike, type ExtraItem, type Product, type Promotion, type Room, type RoomType, type Shift, type User } from "@/lib/types";
 
-const TABS = ["Habitaciones", "Tipos de habitación", "Productos", "Promociones", "Personal", "Turnos", "Turnos abiertos", "Tarifas extra"] as const;
+const TABS = ["Habitaciones", "Tipos de habitación", "Productos", "Promociones", "Personal", "Turnos", "Turnos abiertos", "Calendario", "Extras", "Tarifas extra", "Cochera"] as const;
 type Tab = (typeof TABS)[number];
 
 const active = (a: boolean) => <Badge tone={a ? "green" : "slate"}>{a ? "Activo" : "Inactivo"}</Badge>;
@@ -29,15 +30,16 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (user && user.role !== "ADMIN") router.replace("/rooms");
+    if (user && !isAdminLike(user.role)) router.replace("/rooms");
     else if (user) loadRefs();
   }, [user, router, loadRefs]);
 
-  if (!user || user.role !== "ADMIN") return <Spinner />;
+  if (!user || !isAdminLike(user.role)) return <Spinner />;
 
   return (
     <>
       <PageTitle title="Administración" />
+      {user.role === "VIEWER" && <p className="mb-3 text-sm text-slate-600">Modo visualizador: puedes ver todo, pero no modificar.</p>}
       <div className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1">
         {TABS.map((t) => (
           <button
@@ -142,15 +144,15 @@ export default function AdminPage() {
           fields={[
             { key: "name", label: "Nombre", type: "text", required: true },
             { key: "email", label: "Correo de Google", type: "email", required: true },
-            { key: "role", label: "Rol", type: "select", required: true, options: [{ value: "WORKER", label: "Trabajador" }, { value: "ADMIN", label: "Administrador" }] },
-            { key: "shiftId", label: "Turno", type: "select", numeric: true, options: shifts.filter((s) => s.active).map((s) => ({ value: s.id, label: `${s.name} (${hhmm(s.startTime)}–${hhmm(s.endTime)})` })), hint: "Obligatorio para trabajadores." },
+            { key: "role", label: "Rol", type: "select", required: true, options: [{ value: "WORKER", label: "Trabajador" }, { value: "ADMIN", label: "Administrador" }, { value: "VIEWER", label: "Visualizador (solo ver)" }] },
+            { key: "shiftId", label: "Turno", type: "select", numeric: true, options: shifts.filter((s) => s.active).map((s) => ({ value: s.id, label: `${s.name} (${hhmm(s.startTime)}–${hhmm(s.endTime)})` })), hint: "Trabajador sin turno = descansero (ingresa solo los días que cubre en Calendario)." },
             { key: "active", label: "Activo", type: "checkbox" },
           ]}
           columns={[
             { label: "Nombre", render: (u) => <strong>{u.name}</strong> },
             { label: "Correo", render: (u) => u.email },
-            { label: "Rol", render: (u) => (u.role === "ADMIN" ? "Administrador" : "Trabajador") },
-            { label: "Turno", render: (u) => u.shift?.name ?? "—" },
+            { label: "Rol", render: (u) => ROLE_LABEL[u.role] },
+            { label: "Turno", render: (u) => u.shift?.name ?? (u.role === "WORKER" ? "Descansero" : "—") },
             { label: "", render: (u) => active(u.active) },
           ]}
         />
@@ -180,12 +182,46 @@ export default function AdminPage() {
 
       {tab === "Turnos abiertos" && <ShiftSessionsAdmin />}
 
-      {tab === "Tarifas extra" && <ExtraRates />}
+      {tab === "Calendario" && <ScheduleAdmin />}
+
+      {tab === "Extras" && (
+        <CrudTable<ExtraItem>
+          key="extras"
+          title="Extra"
+          endpoint="/api/extra-items"
+          deleteConfirm={(x) => `Se quitará "${x.name}" de la lista. Los cobros ya registrados se conservan.`}
+          defaults={{ category: "INCIDENT", name: "", price: "", minutes: "0", active: true }}
+          toForm={(x) => ({ category: x.category, name: x.name, price: String(x.price), minutes: String(x.minutes), active: x.active })}
+          fields={[
+            {
+              key: "category",
+              label: "Categoría",
+              type: "select",
+              required: true,
+              options: (Object.keys(EXTRA_CATEGORY_LABEL) as (keyof typeof EXTRA_CATEGORY_LABEL)[]).map((c) => ({ value: c, label: EXTRA_CATEGORY_LABEL[c] })),
+            },
+            { key: "name", label: "Nombre", type: "text", required: true },
+            { key: "price", label: "Precio (S/)", type: "number", step: "0.01", required: true },
+            { key: "minutes", label: "Minutos que suma a la salida", type: "number", hint: "Solo para la categoría Horas (ej. 30 o 60)." },
+            { key: "active", label: "Activo", type: "checkbox" },
+          ]}
+          columns={[
+            { label: "Nombre", render: (x) => <strong>{x.name}</strong> },
+            { label: "Categoría", render: (x) => EXTRA_CATEGORY_LABEL[x.category] + (x.category === "HOURS" ? ` · +${x.minutes} min` : "") },
+            { label: "Precio", render: (x) => money(x.price) },
+            { label: "", render: (x) => active(x.active) },
+          ]}
+        />
+      )}
+
+      {tab === "Tarifas extra" && <ExtraRates readOnly={user.role === "VIEWER"} />}
+
+      {tab === "Cochera" && <ParkingAdmin />}
     </>
   );
 }
 
-function ExtraRates() {
+function ExtraRates({ readOnly }: { readOnly: boolean }) {
   const [hour, setHour] = useState("");
   const [half, setHalf] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -213,7 +249,8 @@ function ExtraRates() {
   return (
     <Card className="max-w-md">
       <form onSubmit={save} className="space-y-3">
-        <h2 className="font-bold text-blue-900">Tarifas de tiempo extra</h2>
+        <h2 className="font-bold text-blue-900">Tarifas de tiempo excedido</h2>
+        <p className="text-sm text-slate-600">Se usan para el cobro automático del exceso al registrar la salida.</p>
         <Field label="1 hora extra (S/)">
           <input className={inputCls} type="number" min="0" step="0.5" required value={hour} onChange={(e) => setHour(e.target.value)} />
         </Field>
@@ -222,7 +259,7 @@ function ExtraRates() {
         </Field>
         <ErrorBox message={error} />
         {msg && <p className="text-sm text-emerald-700">{msg}</p>}
-        <Button type="submit">Guardar</Button>
+        {!readOnly && <Button type="submit">Guardar</Button>}
       </form>
     </Card>
   );

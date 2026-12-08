@@ -1,12 +1,14 @@
 "use client";
 
 import { Select } from "@/components/Select";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, ErrorBox, Field, Spinner, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { dateTime, minutesLabel, money, timeOnly } from "@/lib/format";
-import { PAYMENT_LABEL, type PaymentMethod, type Product, type Quote, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
+import { EXTRA_CATEGORY_LABEL, PAYMENT_LABEL, canEdit, type ExtraCategory, type ExtraItem, type PaymentMethod, type Product, type Quote, type RecordEdit, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
 import { CashInput, cashPayload, cashValid, emptyCash, type CashState } from "@/components/CashInput";
+import { PaymentPicker, emptyPay, payCashDue, payPayload, payValid, type PayState } from "@/components/PaymentPicker";
+import { useAuth } from "@/lib/auth";
 import { RoomActions } from "./RoomActions";
 import { StayBreakdown } from "./StayBreakdown";
 
@@ -16,12 +18,13 @@ interface StayView {
   extras: StayExtra[];
   payments: StayPayment[];
   users: Record<string, string>;
+  edits: RecordEdit[];
 }
 
 /** Cargo pendiente de guardar: se paga en el momento, cada uno con su forma de pago. */
 type DraftLine =
-  | { key: number; kind: "item"; productId: number; name: string; qty: number; amount: number; method: PaymentMethod | null }
-  | { key: number; kind: "extra"; minutes: number; amount: number; method: PaymentMethod | null };
+  | { key: number; kind: "item"; productId: number; name: string; qty: number; amount: number; pay: PayState }
+  | { key: number; kind: "extra"; itemId: number | null; name: string; minutes: number; amount: number; pay: PayState };
 
 const METHODS = Object.keys(PAYMENT_LABEL) as PaymentMethod[];
 
@@ -52,19 +55,23 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
   const [busy, setBusy] = useState(false);
 
   const [draft, setDraft] = useState<DraftLine[]>([]);
+  const keyRef = useRef(0);
   const [productId, setProductId] = useState("");
   const [qty, setQty] = useState("1");
+  const [extraItems, setExtraItems] = useState<ExtraItem[]>([]);
+  const [extraName, setExtraName] = useState("");
   const [extraMin, setExtraMin] = useState("");
   const [extraAmt, setExtraAmt] = useState("");
+  const { user } = useAuth();
+  const editable = canEdit(user?.role);
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [overtime, setOvertime] = useState("0");
   const [overtimeEdited, setOvertimeEdited] = useState(false);
   const [overOpen, setOverOpen] = useState(false);
   const [panel, setPanel] = useState<"product" | "extra" | null>(null);
-  const [method, setMethod] = useState<PaymentMethod | null>(null);
+  const [outPay, setOutPay] = useState<PayState>(emptyPay);
   const [draftCash, setDraftCash] = useState<CashState>(emptyCash);
-  const [outCash, setOutCash] = useState<CashState>(emptyCash);
 
   const load = useCallback(async () => {
     const v = await api<StayView>(`/api/stays/${stayId}`);
@@ -77,6 +84,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
     load().catch((e) => setError(errorMessage(e)));
     api<Product[]>("/api/products").then((p) => setProducts(p.filter((x) => x.active)));
     api<Record<string, number>>("/api/settings").then(setSettings);
+    api<ExtraItem[]>("/api/extra-items").then((x) => setExtraItems(x.filter((i) => i.active)));
   }, [load]);
 
   // Cotización de la salida con la hora actual (la salida se registra automáticamente al confirmar).
@@ -120,13 +128,13 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
 
   if (!view) return error ? <ErrorBox message={error} /> : <Spinner />;
   const { stay, sales, extras, payments, users } = view;
-  const closed = stay.status === "CLOSED";
+  const closed = stay.status === "CLOSED" || !editable;
   const total = stay.baseAmount - stay.discountAmount + stay.extraAmount + stay.productsAmount;
   // Lo que falta cobrar al salir: solo el exceso (lo demás se pagó en el momento).
   const due = Math.max(0, total + Number(overtime || 0) - stay.paidAmount);
 
   // ---------- lista de cargos por guardar ----------
-  const nextKey = () => Date.now() + Math.random();
+  const nextKey = () => ++keyRef.current;
 
   const extraPrice = (minutes: number) => {
     const blocks = Math.ceil(minutes / 30);
@@ -137,24 +145,38 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
     const p = products.find((x) => x.id === Number(productId));
     const q = Number(qty);
     if (!p || q < 1) return;
-    setDraft((d) => [...d, { key: nextKey(), kind: "item", productId: p.id, name: p.name, qty: q, amount: p.price * q, method: null }]);
+    setDraft((d) => [...d, { key: nextKey(), kind: "item", productId: p.id, name: p.name, qty: q, amount: p.price * q, pay: emptyPay }]);
     setProductId("");
     setQty("1");
   };
 
-  const addDraftExtra = (minutes: number, amount?: number) => {
-    if (minutes < 1) return;
-    setDraft((d) => [...d, { key: nextKey(), kind: "extra", minutes, amount: amount ?? extraPrice(minutes), method: null }]);
+  const addCatalogExtra = (it: ExtraItem) =>
+    setDraft((d) => [...d, { key: nextKey(), kind: "extra", itemId: it.id, name: it.name, minutes: it.category === "HOURS" ? it.minutes : 0, amount: it.price, pay: emptyPay }]);
+
+  const customMinutes = Number(extraMin || 0);
+  const customAmount = extraAmt !== "" ? Number(extraAmt) : customMinutes > 0 ? extraPrice(customMinutes) : NaN;
+  const customOk = (extraName.trim() !== "" || customMinutes > 0) && customAmount >= 0;
+  const addCustomExtra = () => {
+    if (!customOk) return;
+    const name = extraName.trim() || `Tiempo extra +${minutesLabel(customMinutes)}`;
+    setDraft((d) => [...d, { key: nextKey(), kind: "extra", itemId: null, name, minutes: customMinutes, amount: customAmount, pay: emptyPay }]);
+    setExtraName("");
     setExtraMin("");
     setExtraAmt("");
   };
 
-  const setLineMethod = (key: number, m: PaymentMethod) => setDraft((d) => d.map((l) => (l.key === key ? { ...l, method: m } : l)));
-  const setAllMethods = (m: PaymentMethod) => setDraft((d) => d.map((l) => ({ ...l, method: m })));
+  const setLinePay = (key: number, pay: PayState) => setDraft((d) => d.map((l) => (l.key === key ? { ...l, pay } : l)));
+  const setAllMethods = (m: PaymentMethod) => setDraft((d) => d.map((l) => ({ ...l, pay: { ...emptyPay, method: m } })));
   const draftTotal = draft.reduce((s, l) => s + l.amount, 0);
-  const draftCashTotal = draft.reduce((s, l) => s + (l.method === "CASH" ? l.amount : 0), 0);
-  const canSave = draft.length > 0 && draft.every((l) => l.method) && cashValid(draftCash, draftCashTotal);
-
+  const draftCashTotal = Math.round(draft.reduce((s, l) => s + payCashDue(l.pay, l.amount), 0) * 100) / 100;
+  const canSave = draft.length > 0 && draft.every((l) => payValid({ ...l.pay, cash: emptyCash }, l.amount)) && cashValid(draftCash, draftCashTotal);
+  const lineBody = (l: DraftLine) => {
+    const p = payPayload({ ...l.pay, cash: emptyCash }, l.amount);
+    return { paymentMethod: p.paymentMethod, split: p.split };
+  };
+  const grouped = (Object.keys(EXTRA_CATEGORY_LABEL) as ExtraCategory[])
+    .map((c) => ({ c, list: extraItems.filter((i) => i.category === c) }))
+    .filter((g) => g.list.length > 0);
   const saveDraft = () =>
     run(async () => {
       await api(`/api/stays/${stayId}/charges`, {
@@ -162,10 +184,16 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
         body: {
           items: draft
             .filter((l) => l.kind === "item")
-            .map((l) => (l.kind === "item" ? { productId: l.productId, quantity: l.qty, paymentMethod: l.method } : null)),
+            .map((l) => (l.kind === "item" ? { productId: l.productId, quantity: l.qty, ...lineBody(l) } : null)),
           extras: draft
             .filter((l) => l.kind === "extra")
-            .map((l) => (l.kind === "extra" ? { minutes: l.minutes, amount: l.amount, paymentMethod: l.method } : null)),
+            .map((l) =>
+              l.kind === "extra"
+                ? l.itemId
+                  ? { itemId: l.itemId, ...lineBody(l) }
+                  : { name: l.name, minutes: l.minutes || null, amount: l.amount, ...lineBody(l) }
+                : null,
+            ),
           cash: cashPayload(draftCash, draftCashTotal),
         },
       });
@@ -174,18 +202,19 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
     });
 
   const checkout = async () => {
-    if (due > 0 && !method) return;
-    if (due > 0 && method === "CASH" && !cashValid(outCash, due)) return;
+    if (due > 0 && !payValid(outPay, due)) return;
+    const p = payPayload(outPay, due);
     setError(null);
     setBusy(true);
     try {
       await api(`/api/stays/${stayId}/checkout`, {
         method: "POST",
         body: {
-          paymentMethod: due > 0 ? method : null,
-          checkOut: new Date().toISOString(), // hora del dispositivo, no editable
+          // La hora de salida la pone el servidor.
+          paymentMethod: due > 0 ? p.paymentMethod : null,
+          split: due > 0 ? p.split : null,
           extraAmount: overtimeEdited ? Number(overtime) : null,
-          cash: due > 0 && method === "CASH" ? cashPayload(outCash, due) : null,
+          cash: due > 0 ? p.cash : null,
         },
       });
       onClosed();
@@ -205,6 +234,12 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
           <span>Ingreso: {dateTime(stay.checkIn)}</span>
           <span>Salida prevista: {dateTime(stay.expectedCheckOut)}</span>
         </div>
+        {stay.parking && (
+          <div className="mt-1 text-slate-700">
+            Cochera: {stay.parking === "CAR" ? "Carro" : "Moto"}
+            {stay.parkingNote ? ` · ${stay.parkingNote}` : ""}
+          </div>
+        )}
         {stay.notes && <div className="mt-1 text-slate-600">Notas: {stay.notes}</div>}
       </div>
 
@@ -237,7 +272,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
               + Producto
             </Button>
             <Button variant={panel === "extra" ? "primary" : "secondary"} onClick={() => setPanel(panel === "extra" ? null : "extra")}>
-              + Horas extra
+              + Extras
             </Button>
           </div>
           {panel === "product" && (
@@ -262,39 +297,43 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
           )}
 
           {panel === "extra" && (
-          <section className="space-y-2 rounded-lg border border-slate-200 p-3">
-            <h3 className="text-sm font-bold text-blue-900">Agregar tiempo extra</h3>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="secondary" onClick={() => addDraftExtra(30)}>
-                +30 min ({money(extraPrice(30))})
-              </Button>
-              <Button variant="secondary" onClick={() => addDraftExtra(60)}>
-                +1 hora ({money(extraPrice(60))})
-              </Button>
-            </div>
-            <div className="flex gap-2">
-              <input className={inputCls} type="number" min="1" value={extraMin} onChange={(e) => setExtraMin(e.target.value)} aria-label="Minutos" placeholder="Minutos" />
-              <input
-                className={inputCls}
-                type="number"
-                min="0"
-                step="0.5"
-                value={extraAmt}
-                onChange={(e) => setExtraAmt(e.target.value)}
-                aria-label="Monto"
-                placeholder={extraMin ? `Monto (${money(extraPrice(Number(extraMin)))})` : "Monto"}
-              />
-              <Button
-                variant="secondary"
-                disabled={!extraMin || Number(extraMin) < 1}
-                onClick={() => addDraftExtra(Number(extraMin), extraAmt ? Number(extraAmt) : undefined)}
-              >
-                Añadir
-              </Button>
-            </div>
-          </section>
+            <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+              <h3 className="text-sm font-bold text-blue-900">Agregar extra</h3>
+              {grouped.map((g) => (
+                <div key={g.c}>
+                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{EXTRA_CATEGORY_LABEL[g.c]}</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {g.list.map((it) => (
+                      <Button key={it.id} variant="secondary" onClick={() => addCatalogExtra(it)}>
+                        {it.name} ({money(it.price)})
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div className="space-y-2 border-t border-slate-100 pt-2">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Otro extra</div>
+                <input className={inputCls} value={extraName} onChange={(e) => setExtraName(e.target.value)} placeholder="Descripción (ej. toalla manchada)" maxLength={80} />
+                <div className="flex gap-2">
+                  <input className={inputCls} type="number" min="0" value={extraMin} onChange={(e) => setExtraMin(e.target.value)} aria-label="Minutos" placeholder="Minutos (opcional)" />
+                  <input
+                    className={inputCls}
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={extraAmt}
+                    onChange={(e) => setExtraAmt(e.target.value)}
+                    aria-label="Monto"
+                    placeholder={customMinutes > 0 ? `Monto (${money(extraPrice(customMinutes))})` : "Monto"}
+                  />
+                </div>
+                <Button variant="secondary" className="w-full" disabled={!customOk} onClick={addCustomExtra}>
+                  Añadir a la lista
+                </Button>
+                <p className="text-xs text-slate-500">Los minutos alargan la hora de salida prevista.</p>
+              </div>
+            </section>
           )}
-
           {draft.length > 0 && (
             <section className="space-y-3 rounded-lg border-2 border-blue-300 bg-blue-50/50 p-3">
               <h3 className="font-bold text-blue-900">Por guardar y cobrar ahora</h3>
@@ -302,7 +341,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
                 {draft.map((l) => (
                   <li key={l.key} className="space-y-1.5 rounded-lg bg-white p-2 text-sm shadow-sm">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium">{l.kind === "item" ? `${l.qty} × ${l.name}` : `Tiempo extra +${minutesLabel(l.minutes)}`}</span>
+                      <span className="font-medium">{l.kind === "item" ? `${l.qty} × ${l.name}` : l.name}</span>
                       <span className="flex items-center gap-2">
                         {money(l.amount)}
                         <button
@@ -315,13 +354,13 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
                         </button>
                       </span>
                     </div>
-                    <MethodButtons size="sm" value={l.method} onChange={(m) => setLineMethod(l.key, m)} />
+                    <PaymentPicker compact total={l.amount} value={l.pay} onChange={(p) => setLinePay(l.key, p)} label="Pago" />
                   </li>
                 ))}
               </ul>
               <div>
                 <div className="mb-1 text-xs font-medium text-slate-600">Pagar todo con</div>
-                <MethodButtons size="sm" value={draft.every((l) => l.method && l.method === draft[0].method) ? draft[0].method : null} onChange={setAllMethods} />
+                <MethodButtons size="sm" value={draft.every((l) => l.pay.method && !l.pay.splitOn && l.pay.method === draft[0].pay.method) ? draft[0].pay.method : null} onChange={setAllMethods} />
               </div>
               <div className="flex justify-between text-base font-bold text-blue-900">
                 <span>Total a cobrar</span>
@@ -336,7 +375,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
                   Guardar y cobrar
                 </Button>
               </div>
-              {!canSave && <p className="text-xs text-slate-500">Elige la forma de pago de cada línea para guardar.</p>}
+              {!canSave && <p className="text-xs text-slate-500">Elige la forma de pago de cada línea (y completa la 2ª parte si la usas) para guardar.</p>}
             </section>
           )}
 
@@ -351,7 +390,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
         <section className="space-y-3 rounded-lg border border-blue-200 p-3">
           <h3 className="font-bold text-blue-900">Registrar salida</h3>
           <p className="text-sm text-slate-700">
-            Hora de salida: <strong>{timeOnly(new Date().toISOString())}</strong> (automática, la del dispositivo)
+            Hora de salida: <strong>{timeOnly(quote?.at ?? new Date().toISOString())}</strong> (automática, hora del servidor)
           </p>
           <div className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
             <button
@@ -416,13 +455,12 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
             <span>Por cobrar ahora</span>
             <span>{money(due)}</span>
           </div>
-          {due > 0 ? <MethodButtons value={method} onChange={setMethod} /> : <p className="text-sm text-emerald-700">No hay monto pendiente.</p>}
-          {due > 0 && method === "CASH" && <CashInput due={due} value={outCash} onChange={setOutCash} />}
+          {due > 0 ? <PaymentPicker total={due} value={outPay} onChange={setOutPay} /> : <p className="text-sm text-emerald-700">No hay monto pendiente.</p>}
           <div className="flex gap-2">
             <Button variant="secondary" className="flex-1" onClick={() => setCheckoutOpen(false)}>
               Volver
             </Button>
-            <Button className="flex-1" disabled={(due > 0 && !method) || (due > 0 && method === "CASH" && !cashValid(outCash, due)) || busy} onClick={checkout}>
+            <Button className="flex-1" disabled={(due > 0 && !payValid(outPay, due)) || busy} onClick={checkout}>
               {due > 0 ? "Confirmar cobro" : "Registrar salida"}
             </Button>
           </div>

@@ -17,7 +17,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
 public class UserController {
     public record UserReq(@NotBlank @Email String email, @NotBlank String name, @NotNull Role role,
                           Long shiftId, boolean active) {}
@@ -80,9 +80,7 @@ public class UserController {
         if (req.shiftId() != null) {
             shift = shifts.findById(req.shiftId()).orElseThrow(() -> ApiException.badRequest("Turno no existe"));
         }
-        if (req.role() == Role.WORKER && shift == null) {
-            throw ApiException.badRequest("Un trabajador necesita un turno asignado");
-        }
+        // Un trabajador sin turno fijo es un descansero: solo entra los días que tenga una cobertura en el calendario
         u.setEmail(req.email().trim().toLowerCase());
         u.setName(req.name().trim());
         u.setRole(req.role());

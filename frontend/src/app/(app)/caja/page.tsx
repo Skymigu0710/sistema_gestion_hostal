@@ -7,7 +7,7 @@ import { Button, Card, ErrorBox, Field, PageTitle, Spinner, inputCls } from "@/c
 import { api, downloadFile, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dateTime, hhmm, money, timeOnly } from "@/lib/format";
-import { PAYMENT_LABEL, type PaymentMethod, type Shift } from "@/lib/types";
+import { PAYMENT_LABEL, isAdminLike, type PaymentMethod, type Shift } from "@/lib/types";
 
 interface Movement {
   at: string;
@@ -92,7 +92,8 @@ function Row({ label, value, strong, tone }: { label: string; value: string; str
 
 export default function CajaPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = isAdminLike(user?.role);
+  const canPickup = user?.role === "ADMIN"; // solo el administrador recoge caja
   const [shifts, setShifts] = useState<Shift[] | null>(null);
   const [date, setDate] = useState(isoDate(new Date()));
   const [shiftId, setShiftId] = useState("");
@@ -160,7 +161,7 @@ export default function CajaPage() {
     <>
       <PageTitle title="Caja · cierre de turno">
         <div className="flex gap-2">
-          {isAdmin && (
+          {canPickup && (
             <Button variant="secondary" onClick={() => setPickupOpen(true)}>
               Recoger caja
             </Button>
@@ -329,7 +330,7 @@ export default function CajaPage() {
         </div>
       )}
 
-      {isAdmin && pickupOpen && (
+      {canPickup && pickupOpen && (
         <PickupDialog
           onClose={() => setPickupOpen(false)}
           onDone={() => {

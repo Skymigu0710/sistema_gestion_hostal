@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Select } from "@/components/Select";
-import { CashInput, cashPayload, cashValid, emptyCash, type CashState } from "@/components/CashInput";
+import { PaymentPicker, emptyPay, payPayload, payValid, type PayState } from "@/components/PaymentPicker";
 import { Button, ErrorBox, Field, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { money, timeOnly } from "@/lib/format";
@@ -181,8 +181,8 @@ function ChangeRoomDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () =
   const [promos, setPromos] = useState<Promotion[]>([]);
   const [roomId, setRoomId] = useState("");
   const [rateChoice, setRateChoice] = useState<"keep" | number | null>(null);
-  const [method, setMethod] = useState<PaymentMethod | null>(null);
-  const [cash, setCash] = useState<CashState>(emptyCash);
+  const [pay, setPay] = useState<PayState>(emptyPay);
+  const method = pay.method;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -237,17 +237,19 @@ function ChangeRoomDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () =
   const remaining = newTotal == null ? null : newTotal - stay.paidAmount;
   // La diferencia se cobra (o se devuelve) en este momento, con su forma de pago.
   const needsPayment = remaining != null && Math.abs(remaining) > 0.001;
-  const cashDue = needsPayment && remaining != null && remaining > 0 && method === "CASH" ? remaining : 0;
+  const charge = needsPayment && remaining != null && remaining > 0 ? Math.round(remaining * 100) / 100 : 0;
+  const payOk = !needsPayment || (charge > 0 ? payValid(pay, charge) : !!method);
 
   async function confirm(e: React.FormEvent) {
     e.preventDefault();
-    if (rateChoice == null || (needsPayment && !method) || !cashValid(cash, cashDue)) return;
+    if (rateChoice == null || !payOk) return;
+    const p = payPayload(pay, charge);
     setBusy(true);
     setError(null);
     try {
       await api(`/api/stays/${stay.id}/change-room`, {
         method: "POST",
-        body: { roomId: Number(roomId), rateId: rateChoice === "keep" ? null : rateChoice, paymentMethod: needsPayment ? method : null, cash: cashDue > 0 ? cashPayload(cash, cashDue) : null },
+        body: { roomId: Number(roomId), rateId: rateChoice === "keep" ? null : rateChoice, paymentMethod: needsPayment ? method : null, split: charge > 0 ? p.split : null, cash: charge > 0 ? p.cash : null },
       });
       onDone();
     } catch (err) {
@@ -351,14 +353,15 @@ function ChangeRoomDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () =
           </div>
         )}
 
-        {needsPayment && remaining != null && (
-          <Field label={remaining > 0 ? "Cobrar ahora con" : "Devolver con"}>
+        {charge > 0 && <PaymentPicker total={charge} value={pay} onChange={setPay} label="Cobrar ahora con" />}
+        {needsPayment && remaining != null && remaining < 0 && (
+          <Field label="Devolver con">
             <div className="grid grid-cols-3 gap-1.5">
               {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setMethod(m)}
+                  onClick={() => setPay({ ...emptyPay, method: m })}
                   className={`min-h-11 rounded-lg border text-sm font-semibold ${method === m ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}
                 >
                   {PAYMENT_LABEL[m]}
@@ -367,14 +370,13 @@ function ChangeRoomDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () =
             </div>
           </Field>
         )}
-        {cashDue > 0 && <CashInput due={cashDue} value={cash} onChange={setCash} />}
 
         <ErrorBox message={error} />
         <div className="flex gap-2">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose} disabled={busy}>
             Volver
           </Button>
-          <Button type="submit" className="flex-1" disabled={busy || !roomId || rateChoice == null || (needsPayment && !method) || !cashValid(cash, cashDue)}>
+          <Button type="submit" className="flex-1" disabled={busy || !roomId || rateChoice == null || !payOk}>
             {needsPayment && remaining != null ? (remaining > 0 ? `Cambiar y cobrar ${money(remaining)}` : `Cambiar y devolver ${money(-remaining)}`) : "Cambiar"}
           </Button>
         </div>

@@ -82,4 +82,40 @@ public class StayController {
                          @AuthenticationPrincipal AppUser user) {
         return service.checkout(id, req, user);
     }
+    /** Ocupación de la cochera (gratis). */
+    @GetMapping("/parking")
+    public StayService.ParkingStatus parking() {
+        return service.parkingStatus();
+    }
+
+    // ---------- Edición del administrador (queda en el historial de cambios) ----------
+
+    @PutMapping("/{id}/admin")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView edit(@PathVariable Long id, @Valid @RequestBody StayService.EditStay req,
+                                     @AuthenticationPrincipal AppUser user) {
+        return service.editStay(id, req, user);
+    }
+
+    @PutMapping("/{id}/sales/{saleId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView editSale(@PathVariable Long id, @PathVariable Long saleId,
+                                         @Valid @RequestBody StayService.EditCharge req, @AuthenticationPrincipal AppUser user) {
+        service.editSale(id, saleId, req, user);
+        return service.view(id, user);
+    }
+
+    @PutMapping("/{id}/extras/{extraId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView editExtra(@PathVariable Long id, @PathVariable Long extraId,
+                                          @Valid @RequestBody StayService.EditCharge req, @AuthenticationPrincipal AppUser user) {
+        return service.editExtra(id, extraId, req, user);
+    }
+
+    @PutMapping("/{id}/payments/{paymentId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView editPayment(@PathVariable Long id, @PathVariable Long paymentId,
+                                            @Valid @RequestBody StayService.EditCharge req, @AuthenticationPrincipal AppUser user) {
+        return service.editPayment(id, paymentId, req, user);
+    }
 }

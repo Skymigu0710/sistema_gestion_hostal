@@ -2,16 +2,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, ErrorBox, PageTitle } from "@/components/ui";
-import { CashInput, cashPayload, cashValid, emptyCash, type CashState } from "@/components/CashInput";
+import { PaymentPicker, emptyPay, payLabel, payPayload, payValid, type PayState } from "@/components/PaymentPicker";
+import { useAuth } from "@/lib/auth";
+import { EditChargeDialog } from "@/components/rooms/StayDetail";
 import { api, errorMessage } from "@/lib/api";
 import { money, timeOnly } from "@/lib/format";
-import { PAYMENT_LABEL, type PaymentMethod, type Product, type Sale } from "@/lib/types";
+import { canEdit, type Product, type Sale } from "@/lib/types";
 
 export default function SalesPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<Record<number, number>>({});
-  const [method, setMethod] = useState<PaymentMethod | null>(null);
-  const [cash, setCash] = useState<CashState>(emptyCash);
+  const [pay, setPay] = useState<PayState>(emptyPay);
+  const role = useAuth().user?.role;
+  const editable = canEdit(role);
+  const isAdmin = role === "ADMIN";
+  const [editSale, setEditSale] = useState<Sale | null>(null);
   const [sales, setSales] = useState<Sale[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,21 +40,22 @@ export default function SalesPage() {
   const count = Object.keys(cart).length;
 
   async function submit() {
-    if (!method || count === 0 || (method === "CASH" && !cashValid(cash, total))) return;
+    if (count === 0 || !payValid(pay, total)) return;
+    const p = payPayload(pay, total);
     setBusy(true);
     setError(null);
     try {
       await api("/api/sales", {
         method: "POST",
         body: {
-          paymentMethod: method,
-          cash: method === "CASH" ? cashPayload(cash, total) : null,
+          paymentMethod: p.paymentMethod,
+          split: p.split,
+          cash: p.cash,
           items: Object.entries(cart).map(([id, quantity]) => ({ productId: Number(id), quantity })),
         },
       });
       setCart({});
-      setMethod(null);
-      setCash(emptyCash);
+      setPay(emptyPay);
       loadSales();
     } catch (e) {
       setError(errorMessage(e));
@@ -89,20 +95,9 @@ export default function SalesPage() {
             <span>Total</span>
             <span>{money(total)}</span>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMethod(m)}
-                className={`min-h-12 rounded-lg border text-sm font-semibold ${method === m ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}
-              >
-                {PAYMENT_LABEL[m]}
-              </button>
-            ))}
-          </div>
-          {method === "CASH" && total > 0 && <CashInput due={total} value={cash} onChange={setCash} />}
+          <PaymentPicker total={total} value={pay} onChange={setPay} />
           <ErrorBox message={error} />
-          <Button className="w-full" disabled={!method || count === 0 || busy || (method === "CASH" && !cashValid(cash, total))} onClick={submit}>
+          <Button className="w-full" disabled={!editable || count === 0 || busy || !payValid(pay, total)} onClick={submit}>
             Cobrar
           </Button>
         </Card>
@@ -113,14 +108,32 @@ export default function SalesPage() {
         {sales.map((s) => (
           <Card key={s.id} className="!p-3 text-sm">
             <div className="flex justify-between font-semibold">
-              <span>{timeOnly(s.createdAt)} · {s.paymentMethod ? PAYMENT_LABEL[s.paymentMethod] : ""}</span>
-              <span>{money(s.total)}</span>
+              <span>{timeOnly(s.createdAt)} · {s.paymentMethod ? payLabel(s.paymentMethod, s.total, s.paymentMethod2, s.amount2) : ""}</span>
+              <span className="flex items-center gap-2">
+                {money(s.total)}
+                {isAdmin && (
+                  <button type="button" onClick={() => setEditSale(s)} className="rounded-md px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+                    Editar
+                  </button>
+                )}
+              </span>
             </div>
             <div className="text-slate-600">{s.items.map((i) => `${i.quantity}× ${i.productName}`).join(", ")}</div>
           </Card>
         ))}
         {sales.length === 0 && <p className="text-sm text-slate-500">Sin ventas en este turno.</p>}
       </div>
+      {editSale && (
+        <EditChargeDialog
+          path={`/api/sales/${editSale.id}`}
+          target={{ kind: "sale", id: editSale.id, title: "Venta suelta", at: editSale.createdAt, amount: editSale.total, amountEditable: false, method: editSale.paymentMethod, method2: editSale.paymentMethod2, amount2: editSale.amount2 }}
+          onClose={() => setEditSale(null)}
+          onSaved={() => {
+            setEditSale(null);
+            loadSales();
+          }}
+        />
+      )}
     </>
   );
 }

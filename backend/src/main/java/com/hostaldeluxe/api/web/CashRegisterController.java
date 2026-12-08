@@ -37,7 +37,7 @@ public class CashRegisterController {
 
     /** Recoger caja (solo administrador): se retira el efectivo y se deja el sencillo indicado. */
     @org.springframework.web.bind.annotation.PostMapping("/api/cash-register/pickups")
-    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public CashRegisterService.Pickup pickup(@AuthenticationPrincipal AppUser user,
                                              @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody CashRegisterService.PickupReq req) {
         return service.pickup(req, user);
@@ -45,7 +45,7 @@ public class CashRegisterController {
 
     /** Informe PDF del cierre de turno (mismos parámetros que el cierre). */
     @GetMapping("/api/cash-register/report")
-    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public org.springframework.http.ResponseEntity<byte[]> report(
             @AuthenticationPrincipal AppUser user,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,

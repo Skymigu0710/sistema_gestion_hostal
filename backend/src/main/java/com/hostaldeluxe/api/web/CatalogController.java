@@ -37,14 +37,14 @@ public class CatalogController {
     public List<Product> products() { return products.findAllByOrderByName(); }
 
     @PostMapping("/products")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Product createProduct(@Valid @RequestBody Product body) {
         body.setId(null);
         return products.save(body);
     }
 
     @PutMapping("/products/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Product updateProduct(@PathVariable Long id, @Valid @RequestBody Product body) {
         products.findById(id).orElseThrow(() -> ApiException.notFound("Producto no encontrado"));
         body.setId(id);
@@ -56,14 +56,14 @@ public class CatalogController {
     public List<Promotion> promotions() { return promotions.findAllByOrderByName(); }
 
     @PostMapping("/promotions")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Promotion createPromotion(@Valid @RequestBody Promotion body) {
         body.setId(null);
         return promotions.save(body);
     }
 
     @PutMapping("/promotions/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Promotion updatePromotion(@PathVariable Long id, @Valid @RequestBody Promotion body) {
         promotions.findById(id).orElseThrow(() -> ApiException.notFound("PromociÃ³n no encontrada"));
         body.setId(id);
@@ -75,14 +75,14 @@ public class CatalogController {
     public List<Shift> shifts() { return shifts.findAll(); }
 
     @PostMapping("/shifts")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Shift createShift(@Valid @RequestBody Shift body) {
         body.setId(null);
         return shifts.save(body);
     }
 
     @PutMapping("/shifts/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Shift updateShift(@PathVariable Long id, @Valid @RequestBody Shift body) {
         shifts.findById(id).orElseThrow(() -> ApiException.notFound("Turno no encontrado"));
         body.setId(id);
@@ -94,7 +94,7 @@ public class CatalogController {
     public Map<String, BigDecimal> settings() { return settings.all(); }
 
     @PutMapping("/settings")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','VIEWER')")
     public Map<String, BigDecimal> updateSettings(@RequestBody Map<String, BigDecimal> body) {
         return settings.update(body);
     }
