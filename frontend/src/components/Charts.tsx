@@ -84,3 +84,46 @@ export function RankChart({ items, empty = "Sin datos en este período." }: { it
     </ol>
   );
 }
+
+export interface PieDatum {
+  label: string;
+  value: number;
+  color: string;
+}
+
+/** Gráfico circular (dona) con leyenda: cantidad y porcentaje de cada parte. */
+export function PieChart({ data, unit = "" }: { data: PieDatum[]; unit?: string }) {
+  const total = data.reduce((s, d) => s + d.value, 0);
+  if (total === 0) return <p className="py-8 text-center text-sm text-slate-500">Sin datos en este período.</p>;
+  const r = 15.9155; // circunferencia = 100
+  // Inicio de cada parte (empieza arriba y avanza en sentido horario)
+  const starts = data.map((_, i) => 25 - data.slice(0, i).reduce((s, d) => s + (d.value / total) * 100, 0));
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-6">
+      <svg viewBox="0 0 42 42" className="h-36 w-36" role="img" aria-label={data.map((d) => `${d.label}: ${d.value}`).join(", ")}>
+        <circle cx="21" cy="21" r={r} fill="none" stroke="#e2e8f0" strokeWidth="7" />
+        {data.map((d, i) => {
+          const pct = (d.value / total) * 100;
+          return (
+            <circle key={d.label} cx="21" cy="21" r={r} fill="none" stroke={d.color} strokeWidth="7" strokeDasharray={`${pct} ${100 - pct}`} strokeDashoffset={starts[i]}>
+              <title>{`${d.label}: ${d.value}`}</title>
+            </circle>
+          );
+        })}
+        <text x="21" y="23" textAnchor="middle" className="fill-blue-900 text-[6px] font-bold">
+          {total}
+        </text>
+      </svg>
+      <ul className="space-y-1 text-sm">
+        {data.map((d) => (
+          <li key={d.label} className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full" style={{ background: d.color }} />
+            <span>
+              {d.label}: <strong>{d.value}</strong> {unit} ({Math.round((d.value / total) * 100)}%)
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

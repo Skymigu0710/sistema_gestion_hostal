@@ -295,6 +295,10 @@ export interface Dashboard {
   yapeIncome: number;
   yapeChange: number;
   topIncidents: { name: string; count: number; amount: number }[];
+  /** Lo cobrado por forma de pago (CASH, YAPE, CARD), sin vueltos ni devoluciones. */
+  revenueByMethod: Point[];
+  /** Cantidad de estadías por horas (HOURLY) y por noche (NIGHT). */
+  byMode: Point[];
 }
 
 export type Granularity = "DAY" | "MONTH" | "YEAR";

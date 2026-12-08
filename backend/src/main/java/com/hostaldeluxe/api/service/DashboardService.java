@@ -43,7 +43,8 @@ public class DashboardService {
             BigDecimal totalRevenue, BigDecimal roomRevenue, BigDecimal extraRevenue, BigDecimal productRevenue,
             long staysCount, long hoursSold, long totalRooms, long occupiedRooms,
             List<Point> byPayment, List<Point> byShift, List<Point> series, List<TopProduct> topProducts,
-            List<TopRoom> topRooms, BigDecimal yapeIncome, BigDecimal yapeChange, List<TopIncident> topIncidents) {}
+            List<TopRoom> topRooms, BigDecimal yapeIncome, BigDecimal yapeChange, List<TopIncident> topIncidents,
+            List<Point> revenueByMethod, List<Point> byMode) {}
 
     private static final Set<Category> REVENUE = EnumSet.of(Category.ROOM, Category.EXTRA, Category.PRODUCT);
 
@@ -204,6 +205,18 @@ public class DashboardService {
         BigDecimal yapeChange = movements.stream().filter(m -> m.category() == Category.CHANGE && m.method() == PaymentMethod.YAPE)
                 .map(m -> m.amount().negate()).reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        // Ingresos por forma de pago (lo cobrado, sin vueltos ni devoluciones)
+        List<Point> revenueByMethod = new ArrayList<>();
+        for (PaymentMethod pm : PaymentMethod.values()) {
+            revenueByMethod.add(new Point(pm.name(), revenue.stream().filter(m -> m.method() == pm)
+                    .map(Movement::amount).reduce(BigDecimal.ZERO, BigDecimal::add)));
+        }
+        // Estadías por horas y por noche (cantidad)
+        List<Point> byMode = new ArrayList<>();
+        for (RoomType.BillingMode bm : RoomType.BillingMode.values()) {
+            byMode.add(new Point(bm.name(), BigDecimal.valueOf(registered.stream().filter(s -> s.getBillingMode() == bm).count())));
+        }
+
         // Incidentes más comunes (sin estadías canceladas)
         Map<String, long[]> incCount = new HashMap<>();
         Map<String, BigDecimal> incAmount = new HashMap<>();
@@ -224,7 +237,7 @@ public class DashboardService {
 
         return new Dashboard(from, to, ds.toString(), total, room, extra, products, registered.size(), hours,
                 activeRooms.size(), occupied, points(pay), points(byShift), points(series), top, topRooms,
-                yapeIncome, yapeChange, topIncidents);
+                yapeIncome, yapeChange, topIncidents, revenueByMethod, byMode);
     }
 
     /** Horas de una estadía: hasta la salida real, o hasta la salida prevista si sigue en curso. */

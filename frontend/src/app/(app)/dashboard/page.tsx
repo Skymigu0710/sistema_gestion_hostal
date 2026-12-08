@@ -2,7 +2,7 @@
 
 import { Select } from "@/components/Select";
 import { useEffect, useState } from "react";
-import { BarChart, RankChart, type BarDatum } from "@/components/Charts";
+import { BarChart, RankChart, type BarDatum, PieChart } from "@/components/Charts";
 import { Card, ErrorBox, Field, PageTitle, Spinner, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -178,11 +178,6 @@ export default function DashboardPage() {
             <Stat label="Habitaciones" value={money(data.roomRevenue)} />
             <Stat label="Tiempo extra" value={money(data.extraRevenue)} />
             <Stat label="Productos" value={money(data.productRevenue)} />
-            <Stat
-              label="Ingresos por Yape"
-              value={money(data.yapeIncome)}
-              sub={data.yapeChange > 0 ? `sin restar vueltos por Yape (${money(data.yapeChange)})` : "sin contar vueltos"}
-            />
             <Stat label="Estadías registradas" value={String(data.staysCount)} />
             <Stat label="Horas vendidas" value={`${data.hoursSold} h`} />
             <Stat
@@ -203,6 +198,31 @@ export default function DashboardPage() {
           )}
 
           <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <h3 className="mb-1 font-bold text-blue-900">Ingresos por forma de pago</h3>
+              <p className="mb-2 text-xs text-slate-500">
+                Lo cobrado, sin contar vueltos{data.yapeChange > 0 ? ` (vueltos enviados por Yape: ${money(data.yapeChange)})` : ""}.
+              </p>
+              <BarChart
+                height={120}
+                data={(data.revenueByMethod ?? []).map((p) => ({
+                  label: PAYMENT_LABEL[p.label as PaymentMethod] ?? p.label,
+                  value: p.amount,
+                  title: `${PAYMENT_LABEL[p.label as PaymentMethod] ?? p.label}: ${money(p.amount)}`,
+                }))}
+              />
+            </Card>
+            <Card>
+              <h3 className="mb-3 font-bold text-blue-900">Estadías por horas y por noche</h3>
+              <PieChart
+                unit="estadías"
+                data={(data.byMode ?? []).map((p) => ({
+                  label: p.label === "NIGHT" ? "Por noche" : "Por horas",
+                  value: p.amount,
+                  color: p.label === "NIGHT" ? "#1e3a8a" : "#60a5fa",
+                }))}
+              />
+            </Card>
             <Card>
               <h3 className="mb-3 font-bold text-blue-900">Habitaciones más usadas</h3>
               <RankChart

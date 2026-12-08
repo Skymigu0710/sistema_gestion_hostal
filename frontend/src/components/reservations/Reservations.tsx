@@ -53,10 +53,16 @@ export function ReservationForm({ rooms, roomId: fixedRoom, onDone }: { rooms: R
   const amount = Number(advance || 0);
   const valid = roomId !== "" && name.trim() !== "" && (dni === "" || /^\d{8}$/.test(dni)) && arrival !== "" && advance !== "" && amount >= 0 && (amount === 0 || payValid(pay, amount));
   const options = rooms.filter((v) => v.room.active && v.room.status !== "MAINTENANCE");
+  // Ocupada a la hora de llegada elegida: no se puede reservar
+  const arrivalMs = arrival ? new Date(arrival).getTime() : 0;
+  const busyUntil = (v: RoomView) =>
+    v.activeStay && new Date(v.activeStay.expectedCheckOut).getTime() > arrivalMs ? v.activeStay.expectedCheckOut : null;
+  const chosen = rooms.find((v) => String(v.room.id) === roomId);
+  const conflict = chosen ? busyUntil(chosen) : null;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!valid) return;
+    if (!valid || conflict) return;
     setBusy(true);
     setError(null);
     try {
@@ -91,9 +97,9 @@ export function ReservationForm({ rooms, roomId: fixedRoom, onDone }: { rooms: R
           <Select value={roomId} onChange={(e) => setRoomId(e.target.value)} required>
             <option value="">Elige…</option>
             {options.map((v) => (
-              <option key={v.room.id} value={v.room.id}>
+              <option key={v.room.id} value={v.room.id} disabled={!!busyUntil(v)}>
                 Hab. {v.room.number} · {v.room.roomType.name}
-                {v.reservation ? " (ya reservada hoy)" : v.room.status === "OCCUPIED" ? " (ocupada ahora)" : ""}
+                {busyUntil(v) ? ` (ocupada hasta ${dateTime(busyUntil(v))})` : v.reservation ? " (ya reservada hoy)" : ""}
               </option>
             ))}
           </Select>
@@ -113,6 +119,11 @@ export function ReservationForm({ rooms, roomId: fixedRoom, onDone }: { rooms: R
       <Field label="Llegada (fecha y hora)" hint={`La estadía empieza a esta hora. Espera de ${RESERVATION_GRACE_MIN} min.`}>
         <input className={inputCls} type="datetime-local" required value={arrival} onChange={(e) => setArrival(e.target.value)} />
       </Field>
+      {conflict && (
+        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          La habitación estará ocupada hasta {dateTime(conflict)}. Elige otra habitación o una hora de llegada posterior.
+        </p>
+      )}
       <Field label="Adelanto (S/)">
         <input className={inputCls} type="number" min="0" step="0.5" required placeholder="Monto que paga ahora" value={advance} onChange={(e) => setAdvance(e.target.value)} />
       </Field>
@@ -121,7 +132,7 @@ export function ReservationForm({ rooms, roomId: fixedRoom, onDone }: { rooms: R
         <input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} />
       </Field>
       <ErrorBox message={error} />
-      <Button type="submit" className="w-full" disabled={busy || !valid}>
+      <Button type="submit" className="w-full" disabled={busy || !valid || !!conflict}>
         Reservar{amount > 0 ? ` · adelanto ${money(amount)}` : ""}
       </Button>
       <p className="text-xs text-slate-500">La habitación queda bloqueada desde el día de la llegada hasta que se ocupe o se quite la reserva.</p>

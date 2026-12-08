@@ -43,9 +43,11 @@ public class ReservationService {
     private final ShiftService shifts;
     private final CashService cashService;
     private final UserRepository users;
+    private final com.hostaldeluxe.api.repo.StayRepository stays;
 
     public ReservationService(ReservationRepository repo, RoomRepository rooms, ShiftService shifts,
-                              CashService cashService, UserRepository users) {
+                              CashService cashService, UserRepository users, com.hostaldeluxe.api.repo.StayRepository stays) {
+        this.stays = stays;
         this.repo = repo;
         this.rooms = rooms;
         this.shifts = shifts;
@@ -92,6 +94,14 @@ public class ReservationService {
         if (room.getStatus() == Room.Status.MAINTENANCE) {
             throw ApiException.conflict("La habitación está en mantenimiento");
         }
+        // No se puede reservar si a la hora de llegada la habitación sigue ocupada
+        stays.findByStatusOrderByCheckInDesc(Stay.Status.ACTIVE).stream()
+                .filter(s -> s.getRoom().getId().equals(room.getId()) && s.getExpectedCheckOut().isAfter(req.arrivalAt()))
+                .findFirst().ifPresent(s -> {
+                    throw ApiException.conflict("La habitación " + room.getNumber() + " estará ocupada hasta las "
+                            + java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(shifts.zone()).format(s.getExpectedCheckOut())
+                            + ". Elige otra habitación u otra hora.");
+                });
         LocalTime ds = shifts.dayStart();
         LocalDate day = shifts.businessDate(req.arrivalAt(), ds);
         boolean taken = repo.findByRoom_IdAndStatus(room.getId(), Reservation.Status.ACTIVE).stream()
