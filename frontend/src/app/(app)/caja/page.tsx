@@ -262,7 +262,7 @@ export default function CajaPage() {
               ))}
               <div className="mt-1 border-t pt-1">
                 <Row label="Vuelto dado por Yape" value={money(data.yapeChange)} tone={data.yapeChange > 0 ? "red" : undefined} />
-                <Row label="Devoluciones por cancelación" value={money(data.refunds)} tone={data.refunds > 0 ? "red" : undefined} />
+                <Row label="Devoluciones (cancelaciones y adelantos)" value={money(data.refunds)} tone={data.refunds > 0 ? "red" : undefined} />
               </div>
             </Card>
           </div>

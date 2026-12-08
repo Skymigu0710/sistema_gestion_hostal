@@ -25,6 +25,9 @@ public class CashChange {
     @Column(name = "sale_id")
     private Long saleId;
 
+    @Column(name = "reservation_id")
+    private Long reservationId;
+
     /** Monto que correspondía cobrar en efectivo. */
     private BigDecimal cashAmount;
 

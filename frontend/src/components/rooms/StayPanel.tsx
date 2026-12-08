@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, ErrorBox, Field, Spinner, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { dateTime, minutesLabel, money, timeOnly } from "@/lib/format";
-import { EXTRA_CATEGORY_LABEL, PAYMENT_LABEL, canEdit, type ExtraCategory, type ExtraItem, type PaymentMethod, type Product, type Quote, type RecordEdit, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
+import { EXTRA_CATEGORY_LABEL, PAYMENT_LABEL, canEdit, type ExtraCategory, type ExtraItem, type PaymentMethod, type Product, type Quote, type RecordEdit, type CashChange, type Reservation, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
 import { CashInput, cashPayload, cashValid, emptyCash, type CashState } from "@/components/CashInput";
 import { PaymentPicker, emptyPay, payCashDue, payPayload, payValid, type PayState } from "@/components/PaymentPicker";
 import { useAuth } from "@/lib/auth";
@@ -19,6 +19,8 @@ interface StayView {
   payments: StayPayment[];
   users: Record<string, string>;
   edits: RecordEdit[];
+  cash?: CashChange[];
+  reservation?: Reservation | null;
 }
 
 /** Cargo pendiente de guardar: se paga en el momento, cada uno con su forma de pago. */
@@ -138,7 +140,9 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
 
   const extraPrice = (minutes: number) => {
     const blocks = Math.ceil(minutes / 30);
-    return Math.floor(blocks / 2) * (settings.extra_hour_price ?? 10) + (blocks % 2) * (settings.extra_half_hour_price ?? 5);
+    // Mismos precios que el exceso automático: extras "+1 hora" (60 min) y "+30 minutos" (30 min) del catálogo
+    const price = (m: number, fallback: number) => extraItems.find((i) => i.category === "HOURS" && i.minutes === m)?.price ?? fallback;
+    return Math.floor(blocks / 2) * price(60, settings.extra_hour_price ?? 10) + (blocks % 2) * price(30, settings.extra_half_hour_price ?? 5);
   };
 
   const addDraftItem = () => {
@@ -191,7 +195,7 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
               l.kind === "extra"
                 ? l.itemId
                   ? { itemId: l.itemId, ...lineBody(l) }
-                  : { name: l.name, minutes: l.minutes || null, amount: l.amount, ...lineBody(l) }
+                  : { name: l.name, minutes: l.minutes || null, amount: l.amount, category: l.minutes ? null : "INCIDENT", ...lineBody(l) }
                 : null,
             ),
           cash: cashPayload(draftCash, draftCashTotal),
@@ -249,6 +253,8 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
         extras={extras}
         payments={payments}
         users={users}
+        cash={view.cash}
+        reservation={view.reservation}
         disabled={busy}
         hideEmpty
         roomActions={!closed && !checkoutOpen ? <RoomActions stay={stay} disabled={busy} onDone={onClosed} /> : undefined}
@@ -302,18 +308,24 @@ export function StayPanel({ stayId, onChanged, onClosed }: { stayId: number; onC
               {grouped.map((g) => (
                 <div key={g.c}>
                   <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{EXTRA_CATEGORY_LABEL[g.c]}</div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid auto-rows-fr grid-cols-2 gap-2">
                     {g.list.map((it) => (
-                      <Button key={it.id} variant="secondary" onClick={() => addCatalogExtra(it)}>
-                        {it.name} ({money(it.price)})
-                      </Button>
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => addCatalogExtra(it)}
+                        className="flex h-full min-h-14 flex-col items-center justify-center rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-sm font-semibold text-slate-700 hover:bg-blue-50"
+                      >
+                        <span className="leading-tight">{it.name}</span>
+                        <span className="text-xs font-normal text-blue-700">{money(it.price)}</span>
+                      </button>
                     ))}
                   </div>
                 </div>
               ))}
               <div className="space-y-2 border-t border-slate-100 pt-2">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Otro extra</div>
-                <input className={inputCls} value={extraName} onChange={(e) => setExtraName(e.target.value)} placeholder="Descripción (ej. toalla manchada)" maxLength={80} />
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Incidente por fumar / otro</div>
+                <input className={inputCls} value={extraName} onChange={(e) => setExtraName(e.target.value)} placeholder="Ej. fumó en la habitación" maxLength={80} />
                 <div className="flex gap-2">
                   <input className={inputCls} type="number" min="0" value={extraMin} onChange={(e) => setExtraMin(e.target.value)} aria-label="Minutos" placeholder="Minutos (opcional)" />
                   <input

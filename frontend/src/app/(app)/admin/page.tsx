@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth";
 import { hhmm, money } from "@/lib/format";
 import { EXTRA_CATEGORY_LABEL, ROLE_LABEL, STATUS_LABEL, isAdminLike, type ExtraItem, type Product, type Promotion, type Room, type RoomType, type Shift, type User } from "@/lib/types";
 
-const TABS = ["Habitaciones", "Tipos de habitación", "Productos", "Promociones", "Personal", "Turnos", "Turnos abiertos", "Calendario", "Extras", "Tarifas extra", "Cochera"] as const;
+const TABS = ["Habitaciones", "Tipos de habitación", "Productos", "Promociones", "Personal", "Turnos", "Turnos abiertos", "Calendario", "Extras", "Cochera"] as const;
 type Tab = (typeof TABS)[number];
 
 const active = (a: boolean) => <Badge tone={a ? "green" : "slate"}>{a ? "Activo" : "Inactivo"}</Badge>;
@@ -214,53 +214,7 @@ export default function AdminPage() {
         />
       )}
 
-      {tab === "Tarifas extra" && <ExtraRates readOnly={user.role === "VIEWER"} />}
-
       {tab === "Cochera" && <ParkingAdmin />}
     </>
-  );
-}
-
-function ExtraRates({ readOnly }: { readOnly: boolean }) {
-  const [hour, setHour] = useState("");
-  const [half, setHalf] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<Record<string, number>>("/api/settings").then((s) => {
-      setHour(String(s.extra_hour_price));
-      setHalf(String(s.extra_half_hour_price));
-    });
-  }, []);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setMsg(null);
-    setError(null);
-    try {
-      await api("/api/settings", { method: "PUT", body: { extra_hour_price: Number(hour), extra_half_hour_price: Number(half) } });
-      setMsg("Tarifas guardadas");
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }
-
-  return (
-    <Card className="max-w-md">
-      <form onSubmit={save} className="space-y-3">
-        <h2 className="font-bold text-blue-900">Tarifas de tiempo excedido</h2>
-        <p className="text-sm text-slate-600">Se usan para el cobro automático del exceso al registrar la salida.</p>
-        <Field label="1 hora extra (S/)">
-          <input className={inputCls} type="number" min="0" step="0.5" required value={hour} onChange={(e) => setHour(e.target.value)} />
-        </Field>
-        <Field label="30 minutos extra (S/)" hint="Cada fracción de 30 minutos, o parte de ella, se cobra completa.">
-          <input className={inputCls} type="number" min="0" step="0.5" required value={half} onChange={(e) => setHalf(e.target.value)} />
-        </Field>
-        <ErrorBox message={error} />
-        {msg && <p className="text-sm text-emerald-700">{msg}</p>}
-        {!readOnly && <Button type="submit">Guardar</Button>}
-      </form>
-    </Card>
   );
 }

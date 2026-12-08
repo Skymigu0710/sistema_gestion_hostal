@@ -118,4 +118,17 @@ public class StayController {
                                             @Valid @RequestBody StayService.EditCharge req, @AuthenticationPrincipal AppUser user) {
         return service.editPayment(id, paymentId, req, user);
     }
+
+    @PostMapping("/{id}/admin/extras")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView addExtra(@PathVariable Long id, @Valid @RequestBody StayService.AdminExtra req,
+                                         @AuthenticationPrincipal AppUser user) {
+        return service.adminAddExtra(id, req, user);
+    }
+
+    @DeleteMapping("/{id}/admin/extras/{extraId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public StayService.StayView removeExtra(@PathVariable Long id, @PathVariable Long extraId, @AuthenticationPrincipal AppUser user) {
+        return service.adminRemoveExtra(id, extraId, user);
+    }
 }

@@ -20,7 +20,8 @@ import java.util.stream.Collectors;
 @Service
 public class CashRegisterService {
     /** Tipo de movimiento: ingresos por habitación, tiempo extra o productos; devoluciones; ajustes de vuelto. */
-    public enum Category { ROOM, EXTRA, PRODUCT, REFUND, CHANGE }
+    /** ADVANCE_VOID = adelanto de una reserva que luego se devolvió: mueve caja pero no cuenta como ingreso. */
+    public enum Category { ROOM, EXTRA, PRODUCT, REFUND, CHANGE, ADVANCE_VOID }
 
     /** by = usuario que registró el movimiento. */
     public record Movement(Instant at, String concept, String detail, PaymentMethod method, BigDecimal amount,
@@ -61,11 +62,13 @@ public class CashRegisterService {
     private final CashPickupRepository pickups;
     private final UserRepository users;
     private final ShiftSessionRepository sessionRepo;
+    private final ReservationRepository reservations;
 
     public CashRegisterService(StayRepository stays, SaleRepository sales, StayExtraRepository extras,
                                StayPaymentRepository payments, CashChangeRepository changes,
                                ShiftRepository shiftRepo, ShiftService shifts, CashPickupRepository pickups,
-                               UserRepository users, ShiftSessionRepository sessionRepo) {
+                               UserRepository users, ShiftSessionRepository sessionRepo, ReservationRepository reservations) {
+        this.reservations = reservations;
         this.sessionRepo = sessionRepo;
         this.pickups = pickups;
         this.users = users;
@@ -167,7 +170,7 @@ public class CashRegisterService {
         }
         BigDecimal yapeChange = list.stream().filter(m -> m.category() == Category.CHANGE && m.method() == PaymentMethod.YAPE)
                 .map(m -> m.amount().negate()).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal refunds = list.stream().filter(m -> m.category() == Category.REFUND)
+        BigDecimal refunds = list.stream().filter(m -> m.category() == Category.REFUND || (m.category() == Category.ADVANCE_VOID && m.amount().signum() < 0))
                 .map(m -> m.amount().negate()).reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return new Register(w.start(), w.end(), name, finished, now, new ArrayList<>(totals.values()), net,
@@ -318,14 +321,29 @@ public class CashRegisterService {
                 case ROOM_CHANGE -> p.getAmount().signum() >= 0 ? "Cambio de habitación" : "Devolución por cambio de habitación";
                 case CHECKOUT -> "Cobro al salir";
                 case REFUND -> "Devolución por cancelación";
+                case BALANCE -> "Restante de reserva";
             };
             Category cat = switch (p.getConcept()) {
                 case ROOM_CHANGE -> Category.ROOM;
                 case CHECKOUT -> Category.EXTRA;
                 case REFUND -> Category.REFUND;
+                case BALANCE -> Category.ROOM;
             };
             addPaid(list, p.getCreatedAt(), concept, room(byId.get(p.getStayId())), p.getPaymentMethod(), p.getPaymentMethod2(),
                     p.getAmount(), p.getAmount2(), p.getStayId(), cat, p.getCreatedBy());
+        }
+        // Reservas: adelanto al reservar y, si se quitó con devolución, la salida del dinero
+        for (Reservation r : reservations.findMoneyBetween(from, to)) {
+            if (r.getPaymentMethod() == null || r.getAdvanceAmount().signum() <= 0) continue;
+            String detail = "Hab. " + r.getRoom().getNumber() + " · " + r.getCustomerName();
+            if (!r.getCreatedAt().isBefore(from) && r.getCreatedAt().isBefore(to)) {
+                addPaid(list, r.getCreatedAt(), "Adelanto de reserva", detail, r.getPaymentMethod(), r.getPaymentMethod2(),
+                        r.getAdvanceAmount(), r.getAmount2(), r.getStayId(), r.refunded() ? Category.ADVANCE_VOID : Category.ROOM, r.getCreatedBy());
+            }
+            if (r.refunded() && !r.getCancelledAt().isBefore(from) && r.getCancelledAt().isBefore(to)) {
+                list.add(new Movement(r.getCancelledAt(), "Devolución de adelanto", detail, r.getRefundMethod(),
+                        r.getAdvanceAmount().negate(), null, Category.ADVANCE_VOID, r.getCancelledBy()));
+            }
         }
         // Vuelto entregado por Yape: el efectivo recibido de más queda en caja y sale por Yape.
         for (CashChange c : changes.findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(from, to)) {

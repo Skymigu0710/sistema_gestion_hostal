@@ -22,6 +22,10 @@ public class CashService {
      * cashAmount es el total cobrado en efectivo en la operación.
      */
     public void record(CashInfo info, BigDecimal cashAmount, Long stayId, Long saleId, AppUser user) {
+        record(info, cashAmount, stayId, saleId, null, user);
+    }
+
+    public void record(CashInfo info, BigDecimal cashAmount, Long stayId, Long saleId, Long reservationId, AppUser user) {
         if (info == null) {
             return;
         }
@@ -42,6 +46,7 @@ public class CashService {
         CashChange c = new CashChange();
         c.setStayId(stayId);
         c.setSaleId(saleId);
+        c.setReservationId(reservationId);
         c.setCashAmount(cashAmount);
         c.setReceived(info.received());
         c.setChangeAmount(change);

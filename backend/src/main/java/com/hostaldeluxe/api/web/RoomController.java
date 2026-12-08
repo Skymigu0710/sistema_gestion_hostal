@@ -24,13 +24,17 @@ public class RoomController {
 
     public record StatusReq(@NotNull Room.Status status) {}
 
-    public record RoomView(Room room, Stay activeStay) {}
+    /** reservation = reserva que bloquea la habitación ahora (se muestra como "Reservada"). */
+    public record RoomView(Room room, Stay activeStay, com.hostaldeluxe.api.domain.Reservation reservation) {}
 
     private final RoomRepository rooms;
     private final RoomTypeRepository roomTypes;
     private final StayRepository stays;
+    private final com.hostaldeluxe.api.service.ReservationService reservations;
 
-    public RoomController(RoomRepository rooms, RoomTypeRepository roomTypes, StayRepository stays) {
+    public RoomController(RoomRepository rooms, RoomTypeRepository roomTypes, StayRepository stays,
+                          com.hostaldeluxe.api.service.ReservationService reservations) {
+        this.reservations = reservations;
         this.rooms = rooms;
         this.roomTypes = roomTypes;
         this.stays = stays;
@@ -40,8 +44,9 @@ public class RoomController {
     public List<RoomView> list() {
         Map<Long, Stay> active = stays.findByStatusOrderByCheckInDesc(Stay.Status.ACTIVE).stream()
                 .collect(Collectors.toMap(s -> s.getRoom().getId(), Function.identity(), (a, b) -> a));
+        Map<Long, com.hostaldeluxe.api.domain.Reservation> reserved = reservations.blockingByRoom();
         return rooms.findAllByOrderByNumber().stream()
-                .map(r -> new RoomView(r, active.get(r.getId()))).toList();
+                .map(r -> new RoomView(r, active.get(r.getId()), reserved.get(r.getId()))).toList();
     }
 
     @PostMapping

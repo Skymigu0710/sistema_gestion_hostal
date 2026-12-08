@@ -57,6 +57,12 @@ public class Stay {
 
     /** Lo realmente pagado al ingresar por la habitación (no cambia si luego cambia el monto). */
     private BigDecimal entryPaidAmount = BigDecimal.ZERO;
+
+    /** Adelanto cobrado en la reserva (si la estadía nació de una reserva). */
+    private BigDecimal advanceAmount = BigDecimal.ZERO;
+
+    @Column(name = "reservation_id")
+    private Long reservationId;
     private BigDecimal extraAmount = BigDecimal.ZERO;
     private BigDecimal productsAmount = BigDecimal.ZERO;
     private BigDecimal totalAmount = BigDecimal.ZERO;
@@ -129,7 +135,8 @@ public class Stay {
 
     /** Monto de la habitación cobrado al ingresar (cero en estadías antiguas sin ese dato). */
     public BigDecimal paidAtEntry() {
-        return entryPaymentMethod == null ? BigDecimal.ZERO : entryPaidAmount;
+        BigDecimal entry = entryPaymentMethod == null ? BigDecimal.ZERO : entryPaidAmount;
+        return entry.add(advanceAmount == null ? BigDecimal.ZERO : advanceAmount);
     }
 
     /** Lo que falta cobrar. */

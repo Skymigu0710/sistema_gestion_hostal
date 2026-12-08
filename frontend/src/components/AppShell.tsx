@@ -13,6 +13,7 @@ import { Button, ErrorBox, Spinner } from "./ui";
 const NAV = [
   { href: "/rooms", label: "Habitaciones" },
   { href: "/sales", label: "Ventas" },
+  { href: "/reservations", label: "Reservas" },
   { href: "/stays", label: "Registro" },
   { href: "/blacklist", label: "Lista negra" },
   { href: "/caja", label: "Caja" },

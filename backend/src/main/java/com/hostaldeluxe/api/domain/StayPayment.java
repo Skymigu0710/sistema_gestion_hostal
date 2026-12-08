@@ -15,7 +15,7 @@ import java.time.Instant;
 @Setter
 @NoArgsConstructor
 public class StayPayment {
-    public enum Concept { ROOM_CHANGE, CHECKOUT, REFUND }
+    public enum Concept { ROOM_CHANGE, CHECKOUT, REFUND, BALANCE }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -50,7 +50,7 @@ public class StayService {
 
     /** Extra del catálogo (itemId) o personalizado (name + amount, y minutos si alarga la salida). */
     public record ExtraCharge(Long itemId, String name, Integer minutes, BigDecimal amount,
-                              @NotNull PaymentMethod paymentMethod, Split split) {}
+                              @NotNull PaymentMethod paymentMethod, Split split, ExtraItem.Category category) {}
 
     public record Charges(@Valid List<ItemCharge> items, @Valid List<ExtraCharge> extras, @Valid CashInfo cash) {}
 
@@ -71,7 +71,18 @@ public class StayService {
 
     /** users = nombre de quien registró cada cargo o pago. edits = historial de cambios del administrador. */
     public record StayView(Stay stay, List<Sale> sales, List<StayExtra> extras, List<StayPayment> payments,
-                           Map<Long, String> users, List<RecordEdit> edits) {}
+                           Map<Long, String> users, List<RecordEdit> edits, List<CashChange> cash, Reservation reservation) {}
+
+    /** El cliente de una reserva llegó: tarifa (define la salida) y el restante que escribe el trabajador. */
+    public record Occupy(Long rateId, @Valid CustomRate custom, @NotNull @DecimalMin("0.00") BigDecimal remaining,
+                         PaymentMethod paymentMethod, Split split, @Valid CashInfo cash,
+                         @NotBlank @Pattern(regexp = "\\d{8}", message = "El DNI debe tener 8 dígitos") String dni,
+                         @NotBlank String customerName, Stay.Parking parking, @Size(max = 120) String parkingNote,
+                         @Size(max = 300) String notes, boolean ignoreBlacklist) {}
+
+    /** Extra agregado por el administrador en el registro (con su fecha). */
+    public record AdminExtra(Long itemId, String name, Integer minutes, BigDecimal amount, @NotNull PaymentMethod paymentMethod,
+                             Split split, ExtraItem.Category category, @NotNull Instant at) {}
 
     // ---------- Edición del administrador ----------
 
@@ -105,12 +116,17 @@ public class StayService {
     private final SettingService settings;
     private final PricingService pricing;
     private final ShiftService shifts;
+    private final ReservationService reservations;
+    private final CashChangeRepository cashChanges;
 
     public StayService(StayRepository stays, RoomRepository rooms, PromotionRepository promotions,
                        BlacklistRepository blacklist, CustomerRepository customers, SaleRepository sales,
                        StayExtraRepository extras, StayPaymentRepository payments, ExtraItemRepository extraItems,
                        RecordEditRepository edits, CashService cashService, UserRepository users, SaleService saleService,
-                       SettingService settings, PricingService pricing, ShiftService shifts) {
+                       SettingService settings, PricingService pricing, ShiftService shifts,
+                       ReservationService reservations, CashChangeRepository cashChanges) {
+        this.reservations = reservations;
+        this.cashChanges = cashChanges;
         this.stays = stays;
         this.rooms = rooms;
         this.promotions = promotions;
@@ -169,7 +185,14 @@ public class StayService {
         Map<Long, String> names = users.findAllById(ids).stream().collect(Collectors.toMap(AppUser::getId, AppUser::getName));
         withNames(List.of(s), names);
         editList.forEach(e -> e.setUserName(names.get(e.getUserId())));
-        return new StayView(s, saleList, extraList, payList, names, editList);
+        List<CashChange> cash = new ArrayList<>(cashChanges.findByStayIdIn(List.of(s.getId())));
+        Reservation res = null;
+        if (s.getReservationId() != null) {
+            cash.addAll(cashChanges.findByReservationIdIn(List.of(s.getReservationId())));
+            res = reservations.find(s.getReservationId());
+        }
+        cash.sort(Comparator.comparing(CashChange::getCreatedAt));
+        return new StayView(s, saleList, extraList, payList, names, editList, cash, res);
     }
 
     public Quote quote(Long id, Instant at, AppUser user) {
@@ -212,47 +235,20 @@ public class StayService {
         if (room.getStatus() != Room.Status.AVAILABLE) {
             throw ApiException.conflict("La habitación no está disponible");
         }
+        reservations.blockingFor(room.getId()).ifPresent(r -> {
+            throw ApiException.conflict("La habitación está reservada para " + r.getCustomerName() + ". Usa Marcar como ocupada en la reserva.");
+        });
         if (!req.ignoreBlacklist() && !blacklist.findByDniAndActiveTrue(req.dni()).isEmpty()) {
             throw ApiException.conflict("El cliente está en la lista negra");
         }
         RoomType type = room.getRoomType();
-        if ((req.rateId() == null) == (req.custom() == null)) {
-            throw ApiException.badRequest("Elige una tarifa o define una personalizada");
-        }
-        RoomType.BillingMode mode;
-        BigDecimal base;
-        Integer hoursIncluded = null;
-        java.time.LocalTime nightTime = null;
-        String rateName;
-        boolean special = req.custom() != null;
-        if (special) {
-            CustomRate c = req.custom();
-            mode = c.mode();
-            base = c.price();
-            if (mode == RoomType.BillingMode.HOURLY) {
-                if (c.hours() == null || c.hours() < 1) {
-                    throw ApiException.badRequest("Indica las horas de la tarifa personalizada");
-                }
-                hoursIncluded = c.hours();
-                rateName = "Personalizada · " + c.hours() + (c.hours() == 1 ? " hora" : " horas");
-            } else {
-                // La noche sale a la hora fija de la tarifa por noche del tipo (12:00 si no tiene).
-                nightTime = type.getRates().stream()
-                        .filter(r -> r.getMode() == RoomType.BillingMode.NIGHT && r.getCheckoutTime() != null)
-                        .map(RoomRate::getCheckoutTime).findFirst().orElse(java.time.LocalTime.NOON);
-                rateName = "Personalizada · Noche";
-            }
-        } else {
-            RoomRate rate = type.getRates().stream()
-                    .filter(r -> r.getId().equals(req.rateId()) && r.isActive())
-                    .findFirst()
-                    .orElseThrow(() -> ApiException.badRequest("La tarifa no existe para esta habitación"));
-            mode = rate.getMode();
-            base = rate.getPrice();
-            hoursIncluded = rate.getHours();
-            nightTime = rate.getCheckoutTime();
-            rateName = rate.label();
-        }
+        RateChoice rc = resolveRate(type, req.rateId(), req.custom());
+        RoomType.BillingMode mode = rc.mode();
+        BigDecimal base = rc.base();
+        Integer hoursIncluded = rc.hours();
+        java.time.LocalTime nightTime = rc.nightTime();
+        String rateName = rc.name();
+        boolean special = rc.special();
         boolean night = mode == RoomType.BillingMode.NIGHT;
 
         if (req.parking() != null) {
@@ -297,6 +293,50 @@ public class StayService {
         return saved;
     }
 
+    /** Tarifa elegida (de la lista o personalizada) para registrar un ingreso. */
+    private record RateChoice(RoomType.BillingMode mode, BigDecimal base, Integer hours, java.time.LocalTime nightTime,
+                              String name, boolean special) {}
+
+    private RateChoice resolveRate(RoomType type, Long rateId, CustomRate custom) {
+        if ((rateId == null) == (custom == null)) {
+            throw ApiException.badRequest("Elige una tarifa o define una personalizada");
+        }
+        RoomType.BillingMode mode;
+        BigDecimal base;
+        Integer hoursIncluded = null;
+        java.time.LocalTime nightTime = null;
+        String rateName;
+        boolean special = custom != null;
+        if (special) {
+            CustomRate c = custom;
+            mode = c.mode();
+            base = c.price();
+            if (mode == RoomType.BillingMode.HOURLY) {
+                if (c.hours() == null || c.hours() < 1) {
+                    throw ApiException.badRequest("Indica las horas de la tarifa personalizada");
+                }
+                hoursIncluded = c.hours();
+                rateName = "Personalizada · " + c.hours() + (c.hours() == 1 ? " hora" : " horas");
+            } else {
+                // La noche sale a la hora fija de la tarifa por noche del tipo (12:00 si no tiene).
+                nightTime = type.getRates().stream()
+                        .filter(r -> r.getMode() == RoomType.BillingMode.NIGHT && r.getCheckoutTime() != null)
+                        .map(RoomRate::getCheckoutTime).findFirst().orElse(java.time.LocalTime.NOON);
+                rateName = "Personalizada · Noche";
+            }
+        } else {
+            RoomRate rate = type.getRates().stream()
+                    .filter(r -> r.getId().equals(rateId) && r.isActive())
+                    .findFirst()
+                    .orElseThrow(() -> ApiException.badRequest("La tarifa no existe para esta habitación"));
+            mode = rate.getMode();
+            base = rate.getPrice();
+            hoursIncluded = rate.getHours();
+            nightTime = rate.getCheckoutTime();
+            rateName = rate.label();
+        }
+        return new RateChoice(mode, base, hoursIncluded, nightTime, rateName, special);
+    }
     /**
      * Guarda cargos hechos durante la estadía (productos y extras). Cada uno se paga en el momento
      * con su propia forma de pago (o en dos partes), por lo que no quedan pendientes al salir.
@@ -322,46 +362,149 @@ public class StayService {
             cashTotal = cashTotal.add(Payments.cashPart(it.paymentMethod(), split, sale.getTotal()));
         }
         for (ExtraCharge ex : extraList) {
-            ExtraItem.Category category;
-            String name;
-            BigDecimal amount;
-            int minutes;
-            Long itemId = null;
-            if (ex.itemId() != null) {
-                ExtraItem item = extraItems.findById(ex.itemId()).filter(ExtraItem::isActive)
-                        .orElseThrow(() -> ApiException.badRequest("Ese extra ya no está disponible"));
-                itemId = item.getId();
-                category = item.getCategory();
-                name = item.getName();
-                amount = item.getPrice();
-                minutes = item.getCategory() == ExtraItem.Category.HOURS ? item.getMinutes() : 0;
-            } else {
-                minutes = ex.minutes() == null ? 0 : Math.max(0, ex.minutes());
-                amount = ex.amount() != null ? ex.amount() : pricing.extraFor(minutes);
-                category = minutes > 0 ? ExtraItem.Category.HOURS : ExtraItem.Category.OTHER;
-                name = ex.name() != null && !ex.name().isBlank() ? ex.name().trim()
-                        : minutes > 0 ? "Tiempo extra +" + minutes + " min" : null;
-                if (name == null) {
-                    throw ApiException.badRequest("Indica el nombre del extra");
-                }
-            }
-            if (amount.signum() < 0) {
-                throw ApiException.badRequest("Monto inválido");
-            }
-            Split split = amount.signum() > 0 ? Payments.check(ex.split(), ex.paymentMethod(), amount) : null;
-            s.setExtraAmount(s.getExtraAmount().add(amount));
-            s.setExpectedCheckOut(s.getExpectedCheckOut().plus(Duration.ofMinutes(minutes)));
-            s.setPaidAmount(s.getPaidAmount().add(amount));
-            StayExtra e = newExtra(s.getId(), StayExtra.Kind.MANUAL, minutes, amount, ex.paymentMethod(), split, user);
-            e.setItemId(itemId);
-            e.setCategory(category);
-            e.setName(name);
-            extras.save(e);
-            cashTotal = cashTotal.add(Payments.cashPart(ex.paymentMethod(), split, amount));
+            cashTotal = cashTotal.add(chargeExtra(s, ex, user, null));
         }
         s.setTotalAmount(s.currentTotal());
         cashService.record(req.cash(), cashTotal, s.getId(), null, user);
         return stays.save(s);
+    }
+
+    /** Convierte una reserva en estadía. La estadía empieza a la hora reservada (o ahora, si llega antes). */
+    @Transactional
+    public Stay occupy(Long reservationId, Occupy req, AppUser user) {
+        shifts.scope(user);
+        Reservation r = reservations.active(reservationId);
+        Room room = r.getRoom();
+        if (room.getStatus() == Room.Status.OCCUPIED) {
+            throw ApiException.conflict("La habitación " + room.getNumber() + " todavía está ocupada");
+        }
+        if (room.getStatus() == Room.Status.MAINTENANCE) {
+            throw ApiException.conflict("La habitación está en mantenimiento");
+        }
+        if (!req.ignoreBlacklist() && !blacklist.findByDniAndActiveTrue(req.dni()).isEmpty()) {
+            throw ApiException.conflict("El cliente está en la lista negra");
+        }
+        RateChoice rc = resolveRate(room.getRoomType(), req.rateId(), req.custom());
+        if (req.parking() != null) {
+            checkParkingSpace(req.parking(), null);
+        }
+        BigDecimal remaining = req.remaining().setScale(2, RoundingMode.HALF_UP);
+        if (remaining.signum() > 0 && req.paymentMethod() == null) {
+            throw ApiException.badRequest("Elige la forma de pago del restante");
+        }
+        Split split = remaining.signum() > 0 ? Payments.check(req.split(), req.paymentMethod(), remaining) : null;
+
+        Instant now = Instant.now();
+        Instant checkIn = r.getArrivalAt().isBefore(now) ? r.getArrivalAt() : now;
+        Instant expected = rc.mode() == RoomType.BillingMode.NIGHT
+                ? nextCheckout(checkIn, rc.nightTime(), shifts.zone())
+                : checkIn.plus(Duration.ofHours(rc.hours()));
+
+        Stay stay = new Stay();
+        stay.setRoom(room);
+        stay.setBillingMode(rc.mode());
+        stay.setRateName(rc.name() + " · Reserva");
+        stay.setSpecial(rc.special());
+        stay.setDni(req.dni());
+        stay.setCustomerName(req.customerName().trim());
+        stay.setCheckIn(checkIn);
+        stay.setExpectedCheckOut(expected);
+        // Monto de la habitación = adelanto + restante (los escribe el trabajador)
+        stay.setBaseAmount(r.getAdvanceAmount().add(remaining));
+        stay.setAdvanceAmount(r.getAdvanceAmount());
+        stay.setReservationId(r.getId());
+        stay.setNotes(blankToNull(req.notes()) != null ? req.notes().trim() : r.getNotes());
+        stay.setParking(req.parking());
+        stay.setParkingNote(req.parking() == null ? null : blankToNull(req.parkingNote()));
+        stay.setShift(shifts.shiftFor(user));
+        stay.setCreatedBy(user.getId());
+        stay.setPaidAmount(stay.getBaseAmount());
+        stay.setTotalAmount(stay.currentTotal());
+
+        room.setStatus(Room.Status.OCCUPIED);
+        rooms.save(room);
+        upsertCustomer(req.dni(), stay.getCustomerName());
+        Stay saved = stays.save(stay);
+        if (remaining.signum() > 0) {
+            // El restante se cobra ahora (aunque la estadía empiece a la hora reservada)
+            savePayment(saved.getId(), StayPayment.Concept.BALANCE, req.paymentMethod(), split, remaining, user);
+            cashService.record(req.cash(), Payments.cashPart(req.paymentMethod(), split, remaining), saved.getId(), null, user);
+        }
+        reservations.markConverted(r, saved.getId());
+        return saved;
+    }
+
+    /** Administrador: agrega un extra a cualquier estadía (también finalizada), con su fecha. */
+    @Transactional
+    public StayView adminAddExtra(Long id, AdminExtra req, AppUser admin) {
+        Stay s = stays.findById(id).orElseThrow(() -> ApiException.notFound("Estadía no encontrada"));
+        ExtraCharge ex = new ExtraCharge(req.itemId(), req.name(), req.minutes(), req.amount(), req.paymentMethod(), req.split(), req.category());
+        chargeExtra(s, ex, admin, req.at());
+        recalc(s);
+        stays.save(s);
+        StayExtra last = extras.findByStayIdOrderById(s.getId()).stream().reduce((a, b) -> b).orElseThrow();
+        audit(s.getId(), null, "EXTRA", List.of("Extra agregado: " + last.getName() + " · S/ " + last.getAmount() + " · " + fmt(req.at())), admin);
+        return view(s.getId(), admin);
+    }
+
+    /** Administrador: quita un extra de cualquier estadía. */
+    @Transactional
+    public StayView adminRemoveExtra(Long id, Long extraId, AppUser admin) {
+        Stay s = stays.findById(id).orElseThrow(() -> ApiException.notFound("Estadía no encontrada"));
+        StayExtra e = extras.findById(extraId).filter(x -> x.getStayId().equals(s.getId()))
+                .orElseThrow(() -> ApiException.notFound("Extra no encontrado"));
+        if (s.getStatus() == Stay.Status.ACTIVE) {
+            s.setExpectedCheckOut(s.getExpectedCheckOut().minus(Duration.ofMinutes(e.getMinutes())));
+        }
+        String label = e.getKind() == StayExtra.Kind.OVERTIME ? "Exceso al salir" : Objects.toString(e.getName(), "Extra");
+        extras.delete(e);
+        extras.flush();
+        recalc(s);
+        stays.save(s);
+        audit(s.getId(), null, "EXTRA", List.of("Extra quitado: " + label + " · S/ " + e.getAmount()), admin);
+        return view(s.getId(), admin);
+    }
+    /** Registra un extra pagado en el momento (at = fecha distinta, solo el administrador). Devuelve lo cobrado en efectivo. */
+    private BigDecimal chargeExtra(Stay s, ExtraCharge ex, AppUser user, Instant at) {
+
+        ExtraItem.Category category;
+        String name;
+        BigDecimal amount;
+        int minutes;
+        Long itemId = null;
+        if (ex.itemId() != null) {
+            ExtraItem item = extraItems.findById(ex.itemId()).filter(ExtraItem::isActive)
+                    .orElseThrow(() -> ApiException.badRequest("Ese extra ya no está disponible"));
+            itemId = item.getId();
+            category = item.getCategory();
+            name = item.getName();
+            amount = item.getPrice();
+            minutes = item.getCategory() == ExtraItem.Category.HOURS ? item.getMinutes() : 0;
+        } else {
+            minutes = ex.minutes() == null ? 0 : Math.max(0, ex.minutes());
+            amount = ex.amount() != null ? ex.amount() : pricing.extraFor(minutes);
+            category = minutes > 0 ? ExtraItem.Category.HOURS
+                    : ex.category() != null && ex.category() != ExtraItem.Category.HOURS ? ex.category() : ExtraItem.Category.INCIDENT;
+            name = ex.name() != null && !ex.name().isBlank() ? ex.name().trim()
+                    : minutes > 0 ? "Tiempo extra +" + minutes + " min" : null;
+            if (name == null) {
+                throw ApiException.badRequest("Indica el nombre del extra");
+            }
+        }
+        if (amount.signum() < 0) {
+            throw ApiException.badRequest("Monto inválido");
+        }
+        Split split = amount.signum() > 0 ? Payments.check(ex.split(), ex.paymentMethod(), amount) : null;
+        s.setExtraAmount(s.getExtraAmount().add(amount));
+        s.setExpectedCheckOut(s.getExpectedCheckOut().plus(Duration.ofMinutes(minutes)));
+        s.setPaidAmount(s.getPaidAmount().add(amount));
+        StayExtra e = newExtra(s.getId(), StayExtra.Kind.MANUAL, minutes, amount, ex.paymentMethod(), split, user);
+        e.setItemId(itemId);
+        e.setCategory(category);
+        e.setName(name);
+        if (at != null) e.setCreatedAt(at);
+        extras.save(e);
+        return Payments.cashPart(ex.paymentMethod(), split, amount);
     }
 
     /** Quita un extra cargado por error: devuelve el monto y, si sumaba tiempo, recorta la salida prevista. */
@@ -603,7 +746,8 @@ public class StayService {
         s.setEntryPaymentMethod2(split == null ? null : split.method());
         s.setEntryAmount2(split == null ? null : split.amount());
         if (method != null) {
-            s.setEntryPaidAmount(net);
+            // Si vino de una reserva, el adelanto ya se cobró aparte
+            s.setEntryPaidAmount(net.subtract(s.getAdvanceAmount()).max(BigDecimal.ZERO));
         }
         if (!Objects.equals(blankToNull(req.notes()), blankToNull(s.getNotes()))) {
             ch.add("Notas: " + Objects.toString(s.getNotes(), "—") + " → " + Objects.toString(blankToNull(req.notes()), "—"));
@@ -693,6 +837,7 @@ public class StayService {
             case ROOM_CHANGE -> "Cambio de habitación";
             case CHECKOUT -> "Cobro al salir";
             case REFUND -> "Devolución";
+            case BALANCE -> "Restante de la reserva";
         };
         if (!req.at().equals(p.getCreatedAt())) {
             ch.add(label + " · fecha: " + fmt(p.getCreatedAt()) + " → " + fmt(req.at()));

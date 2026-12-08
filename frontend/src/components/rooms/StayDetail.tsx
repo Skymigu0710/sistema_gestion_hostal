@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@/components/Dialog";
-import { PaymentPicker, emptyPay, payPayload, splitError, type PayState } from "@/components/PaymentPicker";
+import { Select } from "@/components/Select";
+import { PaymentPicker, emptyPay, payPayload, payValid, splitError, type PayState } from "@/components/PaymentPicker";
 import { Badge, Button, ErrorBox, Field, Spinner, inputCls } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dateTime, money, toLocalInput } from "@/lib/format";
-import { isAdminLike, type Parking, type PaymentMethod, type RecordEdit, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
+import { EXTRA_CATEGORY_LABEL, isAdminLike, type CashChange, type ExtraCategory, type ExtraItem, type Reservation, type Parking, type PaymentMethod, type RecordEdit, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
 import { StayBreakdown, type EditTarget } from "./StayBreakdown";
 
 interface StayView {
@@ -17,6 +18,8 @@ interface StayView {
   payments: StayPayment[];
   users: Record<string, string>;
   edits?: RecordEdit[];
+  cash?: CashChange[];
+  reservation?: Reservation | null;
 }
 
 const toInput = (iso: string | null | undefined) => (iso ? toLocalInput(new Date(iso)) : "");
@@ -38,6 +41,7 @@ export function StayDetail({ stayId, onChanged }: { stayId: number; onChanged?: 
   const isAdmin = role === "ADMIN";
   const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<EditTarget | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(
     () =>
@@ -54,6 +58,7 @@ export function StayDetail({ stayId, onChanged }: { stayId: number; onChanged?: 
   const saved = () => {
     setEditing(false);
     setTarget(null);
+    setAdding(false);
     load();
     onChanged?.();
   };
@@ -100,7 +105,30 @@ export function StayDetail({ stayId, onChanged }: { stayId: number; onChanged?: 
         )}
       </div>
 
-      <StayBreakdown stay={stay} sales={sales} extras={extras} payments={payments} users={users} onEdit={isAdmin ? setTarget : undefined} />
+      <StayBreakdown
+        stay={stay}
+        sales={sales}
+        extras={extras}
+        payments={payments}
+        users={users}
+        cash={view.cash}
+        reservation={view.reservation}
+        onEdit={isAdmin ? setTarget : undefined}
+        onRemoveExtra={
+          isAdmin
+            ? (id) =>
+                api<StayView>(`/api/stays/${stay.id}/admin/extras/${id}`, { method: "DELETE" })
+                  .then(() => saved())
+                  .catch((e) => setError(errorMessage(e)))
+            : undefined
+        }
+      />
+      {isAdmin && (
+        <Button variant="secondary" className="w-full" onClick={() => setAdding(true)}>
+          + Agregar extra
+        </Button>
+      )}
+      <ErrorBox message={error} />
 
       {edits.length > 0 && (
         <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm">
@@ -118,6 +146,7 @@ export function StayDetail({ stayId, onChanged }: { stayId: number; onChanged?: 
         </section>
       )}
 
+      {adding && <AddExtraDialog stay={stay} onClose={() => setAdding(false)} onSaved={saved} />}
       {editing && <EditStayDialog stay={stay} onClose={() => setEditing(false)} onSaved={saved} />}
       {target && <EditChargeDialog path={`/api/stays/${stay.id}/${target.kind === "sale" ? "sales" : target.kind === "extra" ? "extras" : "payments"}/${target.id}`} target={target} onClose={() => setTarget(null)} onSaved={saved} />}
     </div>
@@ -281,6 +310,95 @@ export function EditChargeDialog({ path, target, onClose, onSaved }: { path: str
           </Button>
           <Button className="flex-1" disabled={!valid || busy} onClick={save}>
             Guardar
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Administrador: agrega un extra a una estadía (también finalizada) con su fecha. */
+function AddExtraDialog({ stay, onClose, onSaved }: { stay: Stay; onClose: () => void; onSaved: () => void }) {
+  const [items, setItems] = useState<ExtraItem[]>([]);
+  const [itemId, setItemId] = useState("");
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [at, setAt] = useState(toInput(stay.checkOut ?? new Date().toISOString()));
+  const [pay, setPay] = useState<PayState>(emptyPay);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<ExtraItem[]>("/api/extra-items").then((x) => setItems(x.filter((i) => i.active)));
+  }, []);
+
+  const item = items.find((i) => String(i.id) === itemId);
+  const total = item ? item.price : Number(amount || 0);
+  const valid = at !== "" && (item || (name.trim() !== "" && amount !== "")) && payValid({ ...pay, cash: emptyPay.cash }, total);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const p = payPayload({ ...pay, cash: emptyPay.cash }, total);
+      await api(`/api/stays/${stay.id}/admin/extras`, {
+        method: "POST",
+        body: {
+          itemId: item ? item.id : null,
+          name: item ? null : name,
+          amount: item ? null : Number(amount),
+          category: item ? null : "INCIDENT",
+          paymentMethod: p.paymentMethod,
+          split: p.split,
+          at: fromInput(at),
+        },
+      });
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title={`Agregar extra · Hab. ${stay.room.number}`} onClose={onClose} wide>
+      <div className="space-y-3">
+        <Field label="Extra">
+          <Select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+            <option value="">Otro (escribir)</option>
+            {(Object.keys(EXTRA_CATEGORY_LABEL) as ExtraCategory[]).map((c) =>
+              items
+                .filter((i) => i.category === c)
+                .map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {EXTRA_CATEGORY_LABEL[c]} · {i.name} ({money(i.price)})
+                  </option>
+                )),
+            )}
+          </Select>
+        </Field>
+        {!item && (
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Descripción">
+              <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Ej. fumó en la habitación" />
+            </Field>
+            <Field label="Monto (S/)">
+              <input className={inputCls} type="number" min="0" step="0.5" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        <Field label="Fecha y hora del cobro">
+          <input className={inputCls} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+        </Field>
+        <PaymentPicker compact total={total} value={pay} onChange={setPay} />
+        <ErrorBox message={error} />
+        <div className="flex gap-2">
+          <Button variant="secondary" className="flex-1" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button className="flex-1" disabled={!valid || busy} onClick={save}>
+            Agregar {total > 0 ? money(total) : ""}
           </Button>
         </div>
       </div>

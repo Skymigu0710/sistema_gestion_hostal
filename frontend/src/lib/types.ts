@@ -116,6 +116,9 @@ export interface Stay {
   entryAmount2?: number | null;
   parking?: Parking | null;
   parkingNote?: string | null;
+  /** Adelanto pagado en la reserva (si la estadía vino de una reserva). */
+  advanceAmount?: number;
+  reservationId?: number | null;
   entryPaymentMethod: PaymentMethod | null;
   paymentMethod: PaymentMethod | null;
   status: "ACTIVE" | "CLOSED" | "CANCELLED";
@@ -132,6 +135,46 @@ export interface Stay {
 export interface RoomView {
   room: Room;
   activeStay: Stay | null;
+  /** Reserva que bloquea la habitación ahora. */
+  reservation?: Reservation | null;
+}
+
+export interface Reservation {
+  id: number;
+  room: Room;
+  customerName: string;
+  dni: string | null;
+  phone: string | null;
+  arrivalAt: string;
+  advanceAmount: number;
+  paymentMethod: PaymentMethod | null;
+  paymentMethod2?: PaymentMethod | null;
+  amount2?: number | null;
+  status: "ACTIVE" | "CONVERTED" | "CANCELLED";
+  notes: string | null;
+  stayId: number | null;
+  cancelReason: string | null;
+  cancelledAt: string | null;
+  refundMethod: PaymentMethod | null;
+  createdAt: string;
+  createdByName?: string | null;
+  cancelledByName?: string | null;
+}
+
+/** Minutos de espera después de la hora de llegada de una reserva. */
+export const RESERVATION_GRACE_MIN = 30;
+
+/** Vuelto de un pago en efectivo. */
+export interface CashChange {
+  id: number;
+  stayId: number | null;
+  saleId: number | null;
+  reservationId: number | null;
+  cashAmount: number;
+  received: number;
+  changeAmount: number;
+  changeMethod: PaymentMethod;
+  createdAt: string;
 }
 
 export interface SaleItem {
@@ -170,7 +213,7 @@ export interface StayExtra {
 
 export interface StayPayment {
   id: number;
-  concept: "ROOM_CHANGE" | "CHECKOUT" | "REFUND";
+  concept: "ROOM_CHANGE" | "CHECKOUT" | "REFUND" | "BALANCE";
   paymentMethod: PaymentMethod;
   paymentMethod2?: PaymentMethod | null;
   amount2?: number | null;
@@ -249,6 +292,9 @@ export interface Dashboard {
   series: Point[];
   topProducts: { name: string; quantity: number; amount: number }[];
   topRooms: { number: string; type: string; uses: number; hours: number; revenue: number }[];
+  yapeIncome: number;
+  yapeChange: number;
+  topIncidents: { name: string; count: number; amount: number }[];
 }
 
 export type Granularity = "DAY" | "MONTH" | "YEAR";

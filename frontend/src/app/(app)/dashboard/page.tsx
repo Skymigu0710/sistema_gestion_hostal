@@ -178,6 +178,11 @@ export default function DashboardPage() {
             <Stat label="Habitaciones" value={money(data.roomRevenue)} />
             <Stat label="Tiempo extra" value={money(data.extraRevenue)} />
             <Stat label="Productos" value={money(data.productRevenue)} />
+            <Stat
+              label="Ingresos por Yape"
+              value={money(data.yapeIncome)}
+              sub={data.yapeChange > 0 ? `sin restar vueltos por Yape (${money(data.yapeChange)})` : "sin contar vueltos"}
+            />
             <Stat label="Estadías registradas" value={String(data.staysCount)} />
             <Stat label="Horas vendidas" value={`${data.hoursSold} h`} />
             <Stat
@@ -217,6 +222,18 @@ export default function DashboardPage() {
                   sub: money(p.amount),
                   value: p.quantity,
                   valueLabel: `${p.quantity} u.`,
+                }))}
+              />
+            </Card>
+            <Card>
+              <h3 className="mb-3 font-bold text-blue-900">Incidentes más comunes</h3>
+              <RankChart
+                empty="Sin incidentes en este período."
+                items={data.topIncidents.map((i) => ({
+                  label: i.name,
+                  sub: money(i.amount),
+                  value: i.count,
+                  valueLabel: `${i.count} ${i.count === 1 ? "vez" : "veces"}`,
                 }))}
               />
             </Card>

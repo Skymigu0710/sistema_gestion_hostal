@@ -1,7 +1,7 @@
 "use client";
 
-import { minutesLabel, money } from "@/lib/format";
-import { EXTRA_CATEGORY_LABEL, PAYMENT_LABEL, type PaymentMethod, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
+import { dateTime, minutesLabel, money, timeOnly } from "@/lib/format";
+import { EXTRA_CATEGORY_LABEL, PAYMENT_LABEL, type CashChange, type PaymentMethod, type Reservation, type Sale, type Stay, type StayExtra, type StayPayment } from "@/lib/types";
 import { payLabel } from "@/components/PaymentPicker";
 
 /** Cobro que el administrador puede corregir (fecha, monto y forma de pago). */
@@ -35,6 +35,9 @@ interface Props {
   roomActions?: React.ReactNode;
   /** Solo administrador: botón "Editar" en cada cobro. */
   onEdit?: (t: EditTarget) => void;
+  /** Vueltos de los pagos en efectivo (para describir cómo se pagó). */
+  cash?: CashChange[];
+  reservation?: Reservation | null;
 }
 
 function Section({ title, total, children }: { title: string; total: number; children: React.ReactNode }) {
@@ -59,7 +62,7 @@ function Line({ label, value, muted, action }: { label: React.ReactNode; value?:
   );
 }
 
-export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem, disabled, hideEmpty, roomActions, payments = [], users = {}, onEdit }: Props) {
+export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem, disabled, hideEmpty, roomActions, payments = [], users = {}, onEdit, cash = [], reservation }: Props) {
   const items = sales.flatMap((s) => s.items.map((i) => ({ ...i, sale: s, method: s.paymentMethod, by: s.createdBy })));
   const who = (id: number | null | undefined) => (id != null && users[id] ? ` · ${users[id]}` : "");
   const payTag = (m: PaymentMethod | null | undefined, total = 0, m2?: PaymentMethod | null, a2?: number | null) =>
@@ -108,6 +111,22 @@ export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem
             label={`Pagado al ingreso con ${payLabel(stay.entryPaymentMethod, roomNet, stay.entryPaymentMethod2, stay.entryAmount2)}${stay.createdByName ? ` · ${stay.createdByName}` : ""}`}
           />
         )}
+        {(stay.advanceAmount ?? 0) > 0 && (
+          <Line
+            muted
+            label={`Adelanto de reserva${reservation ? ` (${dateTime(reservation.createdAt)}) · ${payLabel(reservation.paymentMethod, stay.advanceAmount ?? 0, reservation.paymentMethod2, reservation.amount2)}` : ""}`}
+            value={money(stay.advanceAmount)}
+          />
+        )}
+        {payments.filter((p) => p.concept === "BALANCE").map((p) => (
+          <Line
+            key={p.id}
+            muted
+            label={`Restante al ocupar · ${payLabel(p.paymentMethod, p.amount, p.paymentMethod2, p.amount2)}${who(p.createdBy)}`}
+            value={money(p.amount)}
+            action={editBtn({ kind: "payment", id: p.id, title: "Restante de la reserva", at: p.createdAt, amount: p.amount, amountEditable: true, method: p.paymentMethod, method2: p.paymentMethod2, amount2: p.amount2 })}
+          />
+        ))}
         {stay.parking && <Line muted label={`Cochera: ${stay.parking === "CAR" ? "Carro" : "Moto"}${stay.parkingNote ? ` · ${stay.parkingNote}` : ""}`} />}
         {stay.previousRoom && <Line muted label={`Cambió desde la habitación ${stay.previousRoom}`} />}
         {payments.filter((p) => p.concept === "ROOM_CHANGE").map((p) => (
@@ -130,9 +149,10 @@ export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem
             label={`${extraLabel(e)}${payTag(e.paymentMethod, e.amount, e.paymentMethod2, e.amount2)}${who(e.createdBy)}`}
             value={money(e.amount)}
             action={
-              e.kind === "MANUAL" && onRemoveExtra
-                ? removeBtn(() => onRemoveExtra(e.id), "este extra")
-                : editBtn({ kind: "extra", id: e.id, title: extraLabel(e), at: e.createdAt, amount: e.amount, amountEditable: true, method: e.paymentMethod, method2: e.paymentMethod2, amount2: e.amount2 })
+              <>
+                {(e.kind === "MANUAL" || onEdit) && onRemoveExtra && removeBtn(() => onRemoveExtra(e.id), "este extra")}
+                {editBtn({ kind: "extra", id: e.id, title: extraLabel(e), at: e.createdAt, amount: e.amount, amountEditable: true, method: e.paymentMethod, method2: e.paymentMethod2, amount2: e.amount2 })}
+              </>
             }
           />
         ))}
@@ -176,7 +196,7 @@ export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem
         </div>
       )}
       {payments
-        .filter((p) => p.concept !== "ROOM_CHANGE")
+        .filter((p) => p.concept !== "ROOM_CHANGE" && p.concept !== "BALANCE")
         .map((p) => (
           <p key={p.id} className={`px-1 text-sm ${p.amount < 0 ? "text-red-600" : "text-slate-600"}`}>
             {p.concept === "REFUND" ? "Devuelto al cliente" : "Cobrado al salir"}: {money(Math.abs(p.amount))} · {payLabel(p.paymentMethod, Math.abs(p.amount), p.paymentMethod2, p.amount2)}
@@ -184,6 +204,17 @@ export function StayBreakdown({ stay, sales, extras, onRemoveExtra, onRemoveItem
             {editBtn({ kind: "payment", id: p.id, title: p.concept === "REFUND" ? "Devolución" : "Cobro al salir", at: p.createdAt, amount: p.amount, amountEditable: true, method: p.paymentMethod, method2: p.paymentMethod2, amount2: p.amount2 })}
           </p>
         ))}
+      {cash.length > 0 && (
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          <div className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Pagos en efectivo con vuelto</div>
+          {cash.map((c) => (
+            <div key={c.id}>
+              {timeOnly(c.createdAt)} · pagó con {money(c.received)} por {money(c.cashAmount)} · vuelto {money(c.changeAmount)}{" "}
+              {c.changeMethod === "YAPE" ? "por Yape" : "en efectivo"}
+            </div>
+          ))}
+        </div>
+      )}
       {cancelled && (
         <p className="text-sm text-red-600">
           Estadía cancelada: no cuenta en los ingresos.

@@ -33,6 +33,9 @@ public class DashboardService {
     /** Habitación más usada: cantidad de estadías, horas ocupada e ingresos generados. */
     public record TopRoom(String number, String type, long uses, long hours, BigDecimal revenue) {}
 
+    /** Incidente: cuántas veces se cobró y cuánto sumó. */
+    public record TopIncident(String name, long count, BigDecimal amount) {}
+
     public enum Granularity { DAY, MONTH, YEAR }
 
     public record Dashboard(
@@ -40,7 +43,7 @@ public class DashboardService {
             BigDecimal totalRevenue, BigDecimal roomRevenue, BigDecimal extraRevenue, BigDecimal productRevenue,
             long staysCount, long hoursSold, long totalRooms, long occupiedRooms,
             List<Point> byPayment, List<Point> byShift, List<Point> series, List<TopProduct> topProducts,
-            List<TopRoom> topRooms) {}
+            List<TopRoom> topRooms, BigDecimal yapeIncome, BigDecimal yapeChange, List<TopIncident> topIncidents) {}
 
     private static final Set<Category> REVENUE = EnumSet.of(Category.ROOM, Category.EXTRA, Category.PRODUCT);
 
@@ -49,9 +52,12 @@ public class DashboardService {
     private final RoomRepository rooms;
     private final ShiftService shifts;
     private final CashRegisterService cashRegister;
+    private final com.hostaldeluxe.api.repo.StayExtraRepository extras;
 
     public DashboardService(StayRepository stays, SaleRepository sales, RoomRepository rooms,
-                            ShiftService shifts, CashRegisterService cashRegister) {
+                            ShiftService shifts, CashRegisterService cashRegister,
+                            com.hostaldeluxe.api.repo.StayExtraRepository extras) {
+        this.extras = extras;
         this.stays = stays;
         this.sales = sales;
         this.rooms = rooms;
@@ -192,11 +198,33 @@ public class DashboardService {
                 .sorted(Comparator.comparingLong(TopProduct::quantity).reversed())
                 .limit(8).toList();
 
+        // Yape: lo cobrado por Yape (sin restar los vueltos enviados por Yape, que se informan aparte)
+        BigDecimal yapeIncome = revenue.stream().filter(m -> m.method() == PaymentMethod.YAPE)
+                .map(Movement::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal yapeChange = movements.stream().filter(m -> m.category() == Category.CHANGE && m.method() == PaymentMethod.YAPE)
+                .map(m -> m.amount().negate()).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        // Incidentes más comunes (sin estadías canceladas)
+        Map<String, long[]> incCount = new HashMap<>();
+        Map<String, BigDecimal> incAmount = new HashMap<>();
+        for (StayExtra e : extras.findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(from, to)) {
+            if (e.getCategory() != ExtraItem.Category.INCIDENT || e.getName() == null) continue;
+            Stay st = byId.computeIfAbsent(e.getStayId(), k -> stays.findById(k).orElse(null));
+            if (st == null || st.getStatus() == Stay.Status.CANCELLED) continue;
+            String key = e.getName().trim();
+            incCount.computeIfAbsent(key, k -> new long[1])[0]++;
+            incAmount.merge(key, e.getAmount(), BigDecimal::add);
+        }
+        List<TopIncident> topIncidents = incCount.entrySet().stream()
+                .map(e -> new TopIncident(e.getKey(), e.getValue()[0], incAmount.get(e.getKey())))
+                .sorted(Comparator.comparingLong(TopIncident::count).reversed()).limit(8).toList();
+
         List<Room> activeRooms = rooms.findAllByOrderByNumber().stream().filter(Room::isActive).toList();
         long occupied = activeRooms.stream().filter(r -> r.getStatus() == Room.Status.OCCUPIED).count();
 
         return new Dashboard(from, to, ds.toString(), total, room, extra, products, registered.size(), hours,
-                activeRooms.size(), occupied, points(pay), points(byShift), points(series), top, topRooms);
+                activeRooms.size(), occupied, points(pay), points(byShift), points(series), top, topRooms,
+                yapeIncome, yapeChange, topIncidents);
     }
 
     /** Horas de una estadía: hasta la salida real, o hasta la salida prevista si sigue en curso. */

@@ -13,4 +13,6 @@ public interface CashChangeRepository extends JpaRepository<CashChange, Long> {
     List<CashChange> findByStayIdIn(Collection<Long> stayIds);
 
     List<CashChange> findBySaleIdIn(Collection<Long> saleIds);
+
+    List<CashChange> findByReservationIdIn(Collection<Long> reservationIds);
 }
